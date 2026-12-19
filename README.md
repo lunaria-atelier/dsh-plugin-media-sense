@@ -12,7 +12,7 @@
 brew install ffmpeg  # 已安装可跳过
 mkdir -p "$HOME/MediaSense"
 ffmpeg -v error -f lavfi -i sine=frequency=440 -t 2 "$HOME/MediaSense/tone.wav"
-dsh plugin --profile web add github:lunaticruna/dsh-plugin-media-sense
+dsh plugin --profile web add github:lunaria-atelier/dsh-plugin-media-sense
 ```
 
 也可以安装下载好的包，二选一。请保留本地安装源，便于 pnpm 后续重装。
