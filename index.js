@@ -1,3 +1,6 @@
+import zh from './locale/zh.json' with { type: 'json' }
+import { allowed, excluded, installTools } from './lib/policy.js'
+import { share } from './lib/flight.js'
 import z from '@deepseek-ai/schemastery'
 import { createHash } from 'node:crypto'
 import { contextOf, withSource } from './lib/source.js'
@@ -15,6 +18,12 @@ const fields = {
   musicModel: z.string().default(''),
   audioModel: z.string().default(''),
   videoModel: z.string().default(''),
+  skipSubagents: z.boolean().default(true),
+  excludePresets: z.string().default(''),
+  proactiveProbe: z.boolean().default(true),
+  proactiveAudio: z.boolean().default(false),
+  proactiveMusic: z.boolean().default(false),
+  proactiveVideo: z.boolean().default(false),
   allowAttachments: z.boolean().default(false),
   dailyUSD: z.number().min(0).max(1000).default(0.5),
   sharedUSD: z.number().min(0).max(1000).default(0.2),
@@ -31,7 +40,9 @@ const fields = {
   maxOutput: limit(768, 4096, 128),
 }
 export const Config = z.object(
-  Object.fromEntries(Object.entries(fields).map(([k, s]) => [k, s.volatile()])),
+  Object.fromEntries(
+    Object.entries(fields).map(([k, s]) => [k, s.description(zh.config[k]).volatile()]),
+  ),
 )
 
 const descriptions = {
@@ -46,9 +57,9 @@ const properties = {
     type: 'string',
     description: '媒体目录内相对路径，或 attachment:1 表示用户本轮发送的第一个文件，依次类推。',
   },
-  start: { type: 'number', minimum: 0, description: '原片起点秒数，默认 0。' },
-  seconds: { type: 'number', minimum: 0.1, description: '选段长度，默认取剩余时长与配置上限的较小值。' },
-  focus: { type: 'string', maxLength: 1000, description: '简短观察问题，不含会话历史或私密信息。' },
+  start: { type: 'number', description: '原片起点秒数（≥0），默认 0。' },
+  seconds: { type: 'number', description: '选段长度（≥0.1 秒），默认取剩余时长与配置上限的较小值。' },
+  focus: { type: 'string', description: '简短观察问题（最多 1000 字符），不含会话历史或私密信息。' },
   adaptive: { type: 'boolean', description: '实验性 video_read，多轮计费，默认 false。' },
 }
 
@@ -87,9 +98,15 @@ export function apply(ctx, config) {
     )
   const sessions = new WeakMap()
   let life = new AbortController()
+  let fingerprint = JSON.stringify(current())
+  let refresh
   ctx.on?.('loader/volatile-update', () => {
+    const next = JSON.stringify(current())
+    if (next === fingerprint) return
+    fingerprint = next
     life.abort()
     life = new AbortController()
+    refresh?.()
   })
   ctx.effect(() => () => life.abort())
 
@@ -106,8 +123,10 @@ export function apply(ctx, config) {
     if (tool !== 'media_probe' && !cfg.allowRemote)
       throw Error('仅本地探测已启用，请先开启 allowRemote。')
     const session = exec.agent?.session
+    if (excluded(cfg, session)) throw Error('当前预设或子代理禁止使用媒体工具。')
     const turn = session && ctx.agents.turnBoundaryOf(session).openTurnStartSeq
-    const context = await contextOf(session, turn)
+    const context = await contextOf(session, turn, signal)
+    if (!allowed(cfg, tool, context.origin)) throw Error('主动或来源不明的回合未授权此媒体工具。')
     signal.throwIfAborted()
     return withSource(ctx, cfg, session, context, args.file, signal, async (m) => {
       if (tool === 'media_probe') {
@@ -143,7 +162,8 @@ export function apply(ctx, config) {
       )
       const remote = route(cfg, tool)
       if (!Number.isSafeInteger(turn) || turn < 0) throw Error('请在会话轮次中调用。')
-      const state = sessions.get(session) || { cache: new Map() }
+      if (ctx.agents.turnBoundaryOf(session).openTurnStartSeq !== turn) throw Error('调用轮次已结束。')
+      const state = sessions.get(session) || { cache: new Map(), flights: new Map() }
       sessions.set(session, state)
       if (state.turn !== turn) {
         state.turn = turn
@@ -159,31 +179,41 @@ export function apply(ctx, config) {
           cached: true,
           usage: { requests: 0, input_tokens: 0, output_tokens: 0, missing: false, charges: [] },
         }
-      if (state.count >= cfg.maxCallsPerTurn) throw Error('本轮媒体调用预算已用完。')
-      state.count++
-      const analysis = await analyze(m, plan, {
-        ...remote,
-        maxOutput: cfg.maxOutput,
-        meter: meter(cfg, context.origin, remote.model),
-      })
-      const result = {
-        ...analysis,
-        start: plan.start,
-        seconds: plan.seconds,
-        cached: false,
-        model: remote.model,
-      }
-      state.cache.delete(id)
-      if (state.cache.size >= 16) state.cache.delete(state.cache.keys().next().value)
-      state.cache.set(id, { result: structuredClone(result), expires: Date.now() + 1800000 })
-      return result
+      return share(
+        state.flights,
+        JSON.stringify([turn, id, fingerprint, context.origin]),
+        signal,
+        async (sharedSignal) => {
+          sharedSignal.throwIfAborted()
+          if (state.count >= cfg.maxCallsPerTurn) throw Error('本轮媒体调用预算已用完。')
+          state.count++
+          const analysis = await analyze({ ...m, signal: sharedSignal }, plan, {
+            ...remote,
+            maxOutput: cfg.maxOutput,
+            meter: meter(cfg, context.origin, remote.model),
+          })
+          sharedSignal.throwIfAborted()
+          const result = {
+            ...analysis,
+            start: plan.start,
+            seconds: plan.seconds,
+            cached: false,
+            model: remote.model,
+          }
+          state.cache.delete(id)
+          if (state.cache.size >= 16) state.cache.delete(state.cache.keys().next().value)
+          state.cache.set(id, { result: structuredClone(result), expires: Date.now() + 1800000 })
+          return result
+        },
+      )
     })
   }
 
+  const definitions = []
   for (const [tool, description] of Object.entries(descriptions)) {
     const keys = tool === 'media_probe' ? ['file'] : ['file', 'start', 'seconds', 'focus']
     if (tool === 'video_watch') keys.push('adaptive')
-    ctx.tools.register({
+    definitions.push({
       name: tool,
       description,
       parameters: {
@@ -205,4 +235,5 @@ export function apply(ctx, config) {
       execute: (args, exec) => execute(tool, args, exec),
     })
   }
+  refresh = installTools(ctx, current, definitions)
 }

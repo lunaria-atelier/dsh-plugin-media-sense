@@ -103,11 +103,17 @@ beforeEach(() => {
     signal: new AbortController().signal,
   }
   methods = new Map()
+  dispose = undefined
   apply(
     {
       get: (name) => (name === 'attachments' ? attachments : null),
       effect: (f) => {
-        dispose = f()
+        const prev = dispose,
+          next = f()
+        dispose = () => {
+          next()
+          prev?.()
+        }
       },
       tools: { register: (t) => methods.set(t.name, t) },
       agents: { turnBoundaryOf: () => ({ openTurnStartSeq: 1 }) },
@@ -141,7 +147,7 @@ test('WAV duration, no filename or key in body, scoped cache and budget', async 
   assert.equal((await call('music_listen', args)).usage.requests, 0)
   await call('audio_listen', args)
   await assert.rejects(call('music_listen', { ...args, focus: '鼓' }), /预算/)
-  exec.agent.session = {}
+  turn([])
   assert.equal((await call('music_listen', args)).cached, false)
   assert.equal(sent.length, 3)
 })
@@ -309,6 +315,7 @@ test('Discord uses only the current IM manifest and rejects symlinks and spoofed
 })
 test('no user message uses auto budget, shared requests record receipts only once', async () => {
   exec.agent.session = {}
+  cfg.proactiveAudio = true
   cfg.autoUSD = 0
   await assert.rejects(call('audio_listen'), /软预算/)
   assert.equal(sent.length, 0)
@@ -352,8 +359,165 @@ test('all three synthetic checks exercise a local Responses endpoint', async () 
 })
 test('automatic preview fits default allowance and samples fewer frames', async () => {
   exec.agent.session = {}
+  cfg.proactiveVideo = true
   cfg.autoUSD = 0.05
   const r = await call('video_watch')
   assert.equal(r.coverage.frames.length, 2)
   assert.equal(r.usage.requests, 1)
+})
+
+import { contextOf } from '../lib/source.js'
+import { metadata } from '../lib/media.js'
+import { share } from '../lib/flight.js'
+
+test('rc.5 indexed events and snapshot fallback isolate the current turn', async () => {
+  const events = [
+    { type: 'user/message', data: { source: { kind: 'user' }, content: [] } },
+    { type: 'turn/start' },
+    { type: 'user/message', data: { source: { kind: 'notice' }, content: [] } },
+  ]
+  const session = { seq: events.length, eventAt: (i) => events[i] }
+  assert.equal((await contextOf(session, 1)).origin, 'auto')
+  const ref = { attachmentId: 'a', bytes: 1 }
+  events.push({
+    type: 'user/message',
+    data: { source: { kind: 'user' }, content: [{ type: 'file', attachment: ref }] },
+  })
+  session.seq++
+  for (const old of [session, { snapshotEvents: (start) => events.slice(start) }])
+    assert.deepEqual(await contextOf(old, 1), { origin: 'shared', files: [{ ref }] })
+  exec.agent.session = session
+  cfg.autoUSD = 0
+  assert.equal((await call('music_listen')).coverage.audio.length, 1)
+})
+test('probe falls back to durations and rates, ignores artwork and malformed rates', () => {
+  const audio = { codec_type: 'audio', duration: '2.5' }
+  const video = { codec_type: 'video', duration: '1', r_frame_rate: '30000/1001', width: 40, height: 90 }
+  const data = {
+    format: { duration: 'N/A' },
+    streams: [{ codec_type: 'video', duration: '300', disposition: { attached_pic: 1 } }, audio, video],
+  }
+  assert.equal(metadata(data).meta.duration_seconds, 2.5)
+  assert.equal(metadata(data).meta.source_fps, 30000 / 1001)
+  video.avg_frame_rate = '0/0'
+  video.r_frame_rate = 'N/A'
+  assert.equal(metadata(data).meta.source_fps, 0)
+  assert.throws(() => metadata({ streams: [{ codec_type: 'audio' }] }), /时长/)
+})
+test('proactive notice, unknown turns and excluded presets cannot upload', async () => {
+  turn([], 'timer', 'notice')
+  for (const tool of ['music_listen', 'audio_listen', 'video_watch'])
+    await assert.rejects(call(tool), /主动/)
+  cfg.proactiveMusic = true
+  await call('music_listen')
+  await assert.rejects(call('audio_listen'), /主动/)
+  cfg.proactiveProbe = false
+  await assert.rejects(call('media_probe'), /主动/)
+  turn([])
+  exec.agent.session.header.origin = 'subagent'
+  await assert.rejects(call('media_probe'), /子代理/)
+  exec.agent.session.header = { agentPreset: 'reflection' }
+  cfg.excludePresets = 'coding, reflection'
+  await assert.rejects(call('music_listen'), /预设/)
+  assert.equal(sent.length, 1)
+})
+test('same-turn duplicates share one paid request even at a one-call limit', async () => {
+  cfg.maxCallsPerTurn = 1
+  const results = await Promise.all([call('music_listen'), call('music_listen')])
+  assert.equal(sent.length, 1)
+  assert.equal(
+    results.reduce((n, r) => n + r.usage.requests, 0),
+    1,
+  )
+  await assert.rejects(call('audio_listen'), /预算/)
+})
+test('one cancelled waiter does not cancel others, failures do not poison retry', async () => {
+  const map = new Map(),
+    a = new AbortController(),
+    b = new AbortController()
+  const gate = Promise.withResolvers()
+  const first = share(map, 'x', a.signal, async (signal) => {
+    await gate.promise
+    signal.throwIfAborted()
+    return { observations: 'ok' }
+  })
+  const next = share(map, 'x', b.signal, () => assert.fail())
+  a.abort()
+  gate.resolve()
+  await assert.rejects(first, { name: 'AbortError' })
+  assert.equal((await next).observations, 'ok')
+  assert.equal(map.size, 0)
+  await assert.rejects(
+    share(map, 'x', b.signal, async () => {
+      throw Error('bad')
+    }),
+  )
+  assert.equal(await share(map, 'x', b.signal, async () => 1), 1)
+})
+test('live registration, PTC subset and 0.2 when predicate', async () => {
+  const active = new Map(),
+    listeners = {}
+  cfg.allowRemote = false
+  apply(
+    {
+      on: (k, f) => (listeners[k] = f),
+      effect: (f) => f(),
+      agents: { turnBoundaryOf: () => ({ openTurnStartSeq: 1 }) },
+      tools: {
+        resolve() {},
+        register(def, opt) {
+          active.set(def.name, { def, opt })
+          return () => active.delete(def.name)
+        },
+      },
+    },
+    cfg,
+  )
+  assert.deepEqual([...active.keys()], ['media_probe'])
+  cfg.allowRemote = true
+  listeners['loader/volatile-update']()
+  assert.equal(active.size, 4)
+  for (const { def } of active.values())
+    assert.doesNotMatch(JSON.stringify(def.parameters), /minimum|maxLength/)
+  const { opt } = active.get('video_watch')
+  assert.equal(await opt.when(exec), true)
+  turn([], 'timer', 'notice')
+  assert.equal(await opt.when(exec), false)
+  cfg.allowRemote = false
+  listeners['loader/volatile-update']()
+  assert.equal(active.size, 1)
+})
+test('0.3 scoped masks are applied and released on configuration and disposal', () => {
+  const listeners = {},
+    agent = {
+      session: { header: { agentPreset: 'reflection' } },
+      ctx: {
+        tools: {
+          restrict({ deny }) {
+            hidden = deny
+            return () => (hidden = [])
+          },
+        },
+      },
+    }
+  let hidden = []
+  cfg.excludePresets = 'reflection'
+  apply(
+    {
+      on: (k, f) => (listeners[k] = f),
+      effect: (f) => f(),
+      agents: { list: () => [agent] },
+      tools: { register: () => () => {} },
+    },
+    cfg,
+  )
+  assert.equal(hidden.length, 4)
+  cfg.excludePresets = ''
+  listeners['loader/volatile-update']()
+  assert.equal(hidden.length, 0)
+  agent.session.header.origin = 'subagent'
+  listeners['agent/created']({ agent })
+  assert.equal(hidden.length, 4)
+  listeners['agent/disposed']({ agent })
+  assert.equal(hidden.length, 0)
 })

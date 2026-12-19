@@ -1,6 +1,23 @@
-# dsh-plugin-media-sense · 0.2.0
+# dsh-plugin-media-sense · 0.2.1
 
 DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg 选片，按需把选段发往支持 OpenAI Responses 媒体输入的端点。远程分析、本轮附件和自主读片分别授权，安装时均关闭。
+
+## 从 0.2.0 升级
+
+针对 [Issue #2](https://github.com/lunaria-atelier/dsh-plugin-media-sense/issues/2) 修复会话兼容、工具隔离和并发计费。沿用原工具名、提供商和密钥配置。无需重新创建 Magpie 分组。升级前若在用无人值守听歌，升级后要重新明确授权。
+
+- **设置 → 视听感知 → 主动唤醒权限**。定时、心跳及来源不明的轮次默认只允许本地探测。分别打开听音乐、听语音和环境声、看视频即可按需授权。远程分析总开关和预算仍然生效。自主读片是 video_read 的采样方式，与主动回合权限相互独立。
+- **会话隔离**。默认禁用子代理。排除列表填写真实的预设 ID，用逗号或空格分隔，按完整 ID 匹配。列表非空时，缺少预设 ID 的会话也会被拒绝。禁用范围包括四个工具和 /media 命令。普通分叉会话不会仅因存在 parentSession 就被认作子代理。
+- 关闭远程分析时卸载三个付费工具。DSH 0.2.2-rc.5 按步骤进行 when 筛选，0.3.0-rc.4 按 Agent 作用域屏蔽被排除的预设与子代理。0.3 中单次主动唤醒仍可能看见远程工具的声明，调用时会先检查权限，拒绝后不探测文件、不访问上游。更改本插件配置会取消在途工作，不清空既有缓存；已发出的请求仍可能产生费用。
+- 0.2 宿主优先使用 eventAt 按当前轮次读取，0.3 使用 readEvents。Discord 清单优先按当前工作目录解析，服务不可用时回退到会话头目录。附件开关保持独立，远程调用默认不授权。没有覆盖把定时任务伪装成普通 user 输入的上游插件。
+- 同轮同会话、同素材、同参数和同路由的并发分析共享一次任务和额度，跟随者返回 coalesced=true，usage 仅计算其新增请求。失败后可在剩余预算内重试。不同会话不共享。视频读片任务仍可能产生多轮 HTTP 请求。
+- 探测时长支持容器到音视频流的回退；平均帧率未知时尝试 r_frame_rate。帧率仍未知时仅禁用自主读片。无法确定有效时长的媒体仍会明确报错。PTC 数值和字符约束在执行期校验。
+
+| 选项 | 默认值 |
+| --- | --- |
+| skipSubagents / excludePresets | true / 空字符串 |
+| proactiveProbe | true |
+| proactiveMusic / proactiveAudio / proactiveVideo | false / false / false |
 
 ## 安装或升级
 
@@ -9,7 +26,7 @@ DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg �
 ```sh
 # macOS 如未安装 FFmpeg
 brew install ffmpeg
-dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.2.0.tgz"
+dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.2.1.tgz"
 # 或
 dsh plugin --profile web add github:lunaria-atelier/dsh-plugin-media-sense
 ```
@@ -90,4 +107,6 @@ npm test
 npm pack
 ```
 
-Linux / Node 24 / DSH 0.3.0-rc.4 下验证过 Web 设置、安装及探测。测试使用真实 FFmpeg、模拟 Responses 和附件样本，不需要付费凭据。尚未完成真实 OpenRouter、Magpie、Discord 和 macOS 联调。卸载用 `dsh plugin --profile web remove dsh-plugin-media-sense`，再移除相应 profile 覆盖项。
+可额外执行 `node test/host-check.mjs <宿主依赖目录>`，目录需能解析对应版本的 @deepseek-ai/dsh-tools 和 @deepseek-ai/dsh-session。用实际宿主校验器检查四个工具的输入和输出，旧版本使用原生 Session，新版仅导出接口时使用异步事件样本。
+
+Linux / Node 24 / DSH 0.2.2-rc.5 与 0.3.0-rc.4 下验证过安装、本地探测、Web 设置保存及远程开关动态注册。测试使用真实 FFmpeg、模拟 Responses 和附件样本，不需要付费凭据。尚未完成真实 OpenRouter、Magpie、Discord 和 macOS 联调。卸载用 `dsh plugin --profile web remove dsh-plugin-media-sense`，再移除相应 profile 覆盖项。

@@ -1,1 +1,33 @@
-{"meta":{"title":"视听感知","description":"本地选片，按需听歌、听声音和观看视频。"}}
+{
+  "meta": {
+    "title": "视听感知",
+    "description": "本地选片，按需听歌、听声音和观看视频。"
+  },
+  "config": {
+    "provider": "提供商",
+    "defaultModel": "默认模型",
+    "musicModel": "音乐",
+    "audioModel": "语音与环境声",
+    "videoModel": "视频",
+    "skipSubagents": "对子代理禁用媒体工具",
+    "excludePresets": "排除的预设 ID（逗号分隔）",
+    "proactiveProbe": "本地探测",
+    "proactiveAudio": "听语音和环境声",
+    "proactiveMusic": "听音乐",
+    "proactiveVideo": "看视频",
+    "allowAttachments": "读取本轮 DSH 与 Discord 附件",
+    "dailyUSD": "每日总额",
+    "sharedUSD": "用户分享 / 次",
+    "autoUSD": "自主调用 / 次",
+    "inputRate": "估算输入价 / 百万 tokens",
+    "outputRate": "估算输出价 / 百万 tokens",
+    "mediaRoot": "本地媒体目录（绝对路径）",
+    "allowRemote": "允许发送选段到所选端点",
+    "allowAdaptive": "允许模型自主读片（多轮计费）",
+    "maxAudioSeconds": "音频秒数",
+    "maxVideoSeconds": "视频秒数",
+    "maxFrames": "视频帧数",
+    "maxCallsPerTurn": "每轮调用次数",
+    "maxOutput": "单次输出 tokens"
+  }
+}

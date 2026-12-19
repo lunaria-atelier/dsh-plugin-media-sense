@@ -1,1 +1,33 @@
-{"meta":{"title":"Media Sense","description":"Inspect local music, audio and video clips with Astra."}}
+{
+  "meta": {
+    "title": "Media Sense",
+    "description": "Inspect local music, audio and video clips with Astra."
+  },
+  "config": {
+    "provider": "Provider",
+    "defaultModel": "Default model",
+    "musicModel": "Music",
+    "audioModel": "Audio",
+    "videoModel": "Video",
+    "skipSubagents": "Disable media tools for subagents",
+    "excludePresets": "Excluded preset IDs (comma-separated)",
+    "proactiveProbe": "Local inspection",
+    "proactiveAudio": "Speech and sound analysis",
+    "proactiveMusic": "Music analysis",
+    "proactiveVideo": "Video analysis",
+    "allowAttachments": "Read DSH and Discord files in the current turn",
+    "dailyUSD": "Daily total",
+    "sharedUSD": "Per shared clip",
+    "autoUSD": "Per autonomous clip",
+    "inputRate": "Estimated input / 1M tokens",
+    "outputRate": "Estimated output / 1M tokens",
+    "mediaRoot": "Media folder (absolute path)",
+    "allowRemote": "Send clips to the selected endpoint",
+    "allowAdaptive": "Allow adaptive reads (multiple requests)",
+    "maxAudioSeconds": "Audio seconds",
+    "maxVideoSeconds": "Video seconds",
+    "maxFrames": "Frames",
+    "maxCallsPerTurn": "Calls per turn",
+    "maxOutput": "Output tokens per request"
+  }
+}

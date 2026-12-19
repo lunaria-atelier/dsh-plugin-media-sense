@@ -25,6 +25,22 @@ window.__ModuleLoader__.load({
         '读取本轮 DSH 与 Discord 附件',
         'Read DSH and Discord files in the current turn',
       ],
+      isolation: ['会话隔离', 'Session isolation'],
+      skipSubagents: ['对子代理禁用媒体工具', 'Disable media tools for subagents'],
+      excludePresets: ['排除的预设 ID（逗号分隔）', 'Excluded preset IDs (comma-separated)'],
+      presetHint: [
+        '填写后，无法识别预设 ID 的会话也会被禁用。',
+        'When set, sessions without a preset ID are also blocked.',
+      ],
+      proactive: ['主动唤醒权限', 'Autonomous turns'],
+      proactiveHint: [
+        '适用于定时、心跳及来源不明的回合。远程调用还需开启媒体访问并受预算限制。',
+        'Applies to scheduled, heartbeat and unknown turns. Remote access and budget limits still apply.',
+      ],
+      proactiveProbe: ['本地探测', 'Local inspection'],
+      proactiveMusic: ['听音乐', 'Music analysis'],
+      proactiveAudio: ['听语音和环境声', 'Speech and sound analysis'],
+      proactiveVideo: ['看视频', 'Video analysis'],
       dailyUSD: ['每日总额', 'Daily total'],
       sharedUSD: ['用户分享 / 次', 'Per shared clip'],
       autoUSD: ['自主调用 / 次', 'Per autonomous clip'],
@@ -219,6 +235,21 @@ window.__ModuleLoader__.load({
             toggle('allowAttachments'),
             toggle('allowRemote'),
             toggle('allowAdaptive'),
+          ),
+          section(
+            'isolation',
+            toggle('skipSubagents'),
+            field('excludePresets', 'reflection, evolution'),
+            h('small', null, t('presetHint')),
+          ),
+          section(
+            'proactive',
+            h('small', null, t('proactiveHint')),
+            grid(
+              ...['proactiveProbe', 'proactiveMusic', 'proactiveAudio', 'proactiveVideo'].map((k) =>
+                h('div', { key: k }, toggle(k)),
+              ),
+            ),
           ),
           section(
             'budget',
