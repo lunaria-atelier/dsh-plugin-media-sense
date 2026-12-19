@@ -22,8 +22,12 @@ window.__ModuleLoader__.load({
       allowRemote: ['允许发送选段到所选端点', 'Send clips to the selected endpoint'],
       allowAdaptive: ['允许模型自主读片（多轮计费）', 'Allow adaptive reads (multiple requests)'],
       allowAttachments: [
-        '读取本轮 DSH 与 Discord 附件',
-        'Read DSH and Discord files in the current turn',
+        '读取本轮 DSH 与 dsh-im 附件',
+        'Read DSH and dsh-im files in the current turn',
+      ],
+      attachmentHint: [
+        '包含 Discord、QQ 等渠道的本地暂存文件。仅在可信会话中启用。',
+        'Includes files staged locally by Discord, QQ and other channels. Enable only in trusted sessions.',
       ],
       isolation: ['会话隔离', 'Session isolation'],
       skipSubagents: ['对子代理禁用媒体工具', 'Disable media tools for subagents'],
@@ -233,6 +237,7 @@ window.__ModuleLoader__.load({
             'access',
             field('mediaRoot'),
             toggle('allowAttachments'),
+            h('small', null, t('attachmentHint')),
             toggle('allowRemote'),
             toggle('allowAdaptive'),
           ),
@@ -307,7 +312,9 @@ window.__ModuleLoader__.load({
         ctx.effect(
           () =>
             ctx.configForms.whileServed(['media-sense'], () =>
-              ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, ...descriptor }, component)),
+              ctx.slots.inject(slot, () =>
+                ctx.slots.register({ name: slot, ...descriptor }, component),
+              ),
             ),
           'media-sense ' + slot,
         )

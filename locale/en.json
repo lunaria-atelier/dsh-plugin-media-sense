@@ -15,7 +15,7 @@
     "proactiveAudio": "Speech and sound analysis",
     "proactiveMusic": "Music analysis",
     "proactiveVideo": "Video analysis",
-    "allowAttachments": "Read DSH and Discord files in the current turn",
+    "allowAttachments": "Read DSH and dsh-im files in the current turn",
     "dailyUSD": "Daily total",
     "sharedUSD": "Per shared clip",
     "autoUSD": "Per autonomous clip",

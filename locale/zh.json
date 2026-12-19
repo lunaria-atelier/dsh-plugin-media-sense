@@ -15,7 +15,7 @@
     "proactiveAudio": "听语音和环境声",
     "proactiveMusic": "听音乐",
     "proactiveVideo": "看视频",
-    "allowAttachments": "读取本轮 DSH 与 Discord 附件",
+    "allowAttachments": "读取本轮 DSH 与 dsh-im 附件",
     "dailyUSD": "每日总额",
     "sharedUSD": "用户分享 / 次",
     "autoUSD": "自主调用 / 次",

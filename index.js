@@ -114,7 +114,7 @@ export function apply(ctx, config) {
     child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)),
   )
   ctx.inject?.(['commands'], (child) => {
-    child.commands.register(command(current, () => life.signal))
+    child.commands.register(command(current, () => life.signal, ctx))
   })
   async function execute(tool, args, exec) {
     const cfg = current()
@@ -123,7 +123,7 @@ export function apply(ctx, config) {
     if (tool !== 'media_probe' && !cfg.allowRemote)
       throw Error('仅本地探测已启用，请先开启 allowRemote。')
     const session = exec.agent?.session
-    if (excluded(cfg, session)) throw Error('当前预设或子代理禁止使用媒体工具。')
+    if (excluded(ctx, cfg, exec.agent)) throw Error('当前预设或子代理禁止使用媒体工具。')
     const turn = session && ctx.agents.turnBoundaryOf(session).openTurnStartSeq
     const context = await contextOf(session, turn, signal)
     if (!allowed(cfg, tool, context.origin)) throw Error('主动或来源不明的回合未授权此媒体工具。')
