@@ -1,0 +1,39 @@
+{
+  "name": "dsh-plugin-media-sense",
+  "version": "0.1.0",
+  "description": "在本地选取音视频片段，按需交给 Astra 理解音乐、语音与画面。",
+  "type": "module",
+  "main": "./index.js",
+  "files": [
+    "index.js",
+    "lib",
+    "locale",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=24.9.0",
+    "dsh": ">=0.2.2-rc.5 <0.4.0-0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": ">=3.19.0 <4"
+  },
+  "devDependencies": {
+    "@deepseek-ai/schemastery": "3.20.1"
+  },
+  "repository": "github:lunaticruna/dsh-plugin-media-sense",
+  "private": true,
+  "peerDependenciesMeta": {
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  }
+}
