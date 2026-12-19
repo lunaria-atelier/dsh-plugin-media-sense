@@ -1,86 +1,88 @@
-# dsh-plugin-media-sense
+# dsh-plugin-media-sense · 0.2.0
 
-让 DSH 的主模型按需听音乐、辨别声音、看视频。插件在本机用 FFmpeg 选片，通过 OpenAI Responses API 取得带时间信息的观察结果，由主模型组织回复。无需切换主模型。
+DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg 选片，按需把选段发往支持 OpenAI Responses 媒体输入的端点。远程分析、本轮附件和自主读片分别授权，安装时均关闭。
 
-**0.1.0 · 实验版**。默认关闭远程分析。已在 Linux、Node 24、DSH 0.3.0-rc.4 上验证安装、工具注册和本地探测。协议测试使用真实 FFmpeg 和本机模拟 HTTP 服务。尚未验证付费 Astra、第三方网关和 macOS 的端到端表现。
+## 安装或升级
 
-## 在 Mac 上试用
-
-需要 Node ≥ 24.9、DSH Web profile、ffmpeg 和 ffprobe。以下示例使用默认的 web profile，请按实际名称替换。
+使用 Node ≥ 24.9、DSH Web 和 FFmpeg（含 ffprobe）。以下命令以 web profile 为例。可安装本地包或从组织仓库安装，二选一。
 
 ```sh
-brew install ffmpeg  # 已安装可跳过
-mkdir -p "$HOME/MediaSense"
-ffmpeg -v error -f lavfi -i sine=frequency=440 -t 2 "$HOME/MediaSense/tone.wav"
+# macOS 如未安装 FFmpeg
+brew install ffmpeg
+dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.2.0.tgz"
+# 或
 dsh plugin --profile web add github:lunaria-atelier/dsh-plugin-media-sense
 ```
 
-也可以安装下载好的包，二选一。请保留本地安装源，便于 pnpm 后续重装。
+升级前备份 profile 的 cordis.patch.yml。重启原 DSH 服务，打开 **设置 → 视听感知**，也可从插件详情进入。没有入口时检查 `dsh web --dump-config`、重启服务、刷新浏览器。若通过 launchd 启动，确认服务 PATH 包含 ffmpeg、ffprobe 所在目录，如 /opt/homebrew/bin。环境变量也必须由服务进程继承，仅在 SSH 终端 export 不能更改运行中的服务。
+
+## 选一条连接
+
+在服务环境设置对应凭据，页面选提供商，填写模型 ID。密钥不会写入插件表单或发送给主模型。切换提供商时会清空页面上的模型覆盖项，保存前可放弃修改。服务环境变化需重启 DSH。
+
+| 提供商 | 服务环境变量 | 默认模型及端点 |
+| --- | --- | --- |
+| OpenRouter | `MEDIA_SENSE_OPENROUTER_KEY` | `openai/gpt-6.3-astra`，https://openrouter.ai/api/v1/responses |
+| Magpie | `MEDIA_SENSE_MAGPIE_KEY` 和 `MEDIA_SENSE_MAGPIE_ENDPOINT` | 填网关实际暴露的模型或分组 ID，环境变量为完整 Responses URL |
+| OpenAI | `MEDIA_SENSE_OPENAI_KEY` | `gpt-6.3-astra`，https://api.openai.com/v1/responses |
+| 沿用 0.1 | `MEDIA_SENSE_API_KEY`，可选 `MEDIA_SENSE_ENDPOINT`、`MEDIA_SENSE_MODEL` | 沿用旧配置，未指定时为 OpenAI 官方端点和模型 |
+
+未指定 provider 时，若启动环境有旧版 MEDIA_SENSE_API_KEY，将选择 legacy，否则默认 openrouter。每类媒体优先用自己的模型 ID，留空再用默认模型。只发给选定端点，不做自动重试、换站或订阅渠道判断。网关内部的分组、账号轮转和后备路由由网关控制。如只打算使用 OpenRouter，在 Magpie 中给媒体单建只含 OpenRouter 的路由并检查后备配置。
+
+Magpie 示例（地址和模型 ID 请按实例修改）：
 
 ```sh
-dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.1.0.tgz"
+MEDIA_SENSE_MAGPIE_ENDPOINT=https://gateway.example.com/v1/responses
+MEDIA_SENSE_MAGPIE_KEY=<专用网关密钥>
 ```
 
-在插件设置里填写 `mediaRoot`，或将以下项目合并到 web profile 的 `cordis.patch.yml` 顶层列表。若原文件仅有空数组 `[]`，用下面的列表替换它。目录填写真实绝对路径，可用 `echo "$HOME/MediaSense"` 查看。不要覆盖已有配置。
+优先 HTTPS。允许回环 HTTP。仅 Magpie 的 RFC1918 私网 IPv4 字面地址可额外设置 `MEDIA_SENSE_ALLOW_LAN_HTTP=1` 启用明文 HTTP，此时凭据和媒体在该链路上明文传输。不自动跟随重定向。第三方网关需要保留 input_audio、input_image、video_read 等字段，仅支持 Chat Completions 的模型不能直接用。参考 [OpenRouter 客户端视频读取](https://openrouter.ai/docs/cookbook/video-understanding/read-video-frames-and-audio) 和 [OpenAI 音频输入](https://developers.openai.com/api/docs/guides/audio-understanding)。
 
-```yaml
-- id: media-sense
-  config:
-    mediaRoot: /Users/YOUR_NAME/MediaSense
-    allowRemote: false
-    allowAdaptive: false
-```
+## 第一次验证
 
-重启原 DSH 服务，避免同时起第二个实例。先让主模型执行以下任务。
+1. 本机建立专用媒体文件夹，设置 mediaRoot 绝对路径。可执行 `mkdir -p "$HOME/MediaSense"` 并将一首自己的 Demo 放入其中。先让主模型用 media_probe 检查 demo.m4a。该工具不会向媒体 API 发请求。
+2. 确认提供商、凭据和预算后，开启远程分析。在 DSH 命令栏分别运行下列命令。**每个 test 会产生 API 费用**，只发送本地生成的 1 秒素材。usage 只读本地账本。
 
-> 只调用 media_probe 检查 tone.wav，告诉我时长和有没有音轨。
+| 命令 | 检查内容 |
+| --- | --- |
+| `/media test audio` | 语音模型，440 Hz 单音 |
+| `/media test mixed` | 视频模型，蓝色画面与单音 |
+| `/media test adaptive` | 视频模型，需额外开启自主读片，测试客户端多轮回传 |
+| `/media usage` | 当日按来源、提供商、模型和计费依据汇总 |
 
-预期时长约 2 秒，has_audio 为 true，remoteEnabled 为 false。若工具不可见，先用 `dsh web --dump-config` 检查是否有 media-sense，再检查当前 Agent 预设的工具可见性。若找不到 FFmpeg，确认 **服务进程** 的 PATH 包含 Homebrew 可执行文件目录（Apple Silicon 通常是 /opt/homebrew/bin）。
+3. 协议完成仅表示收到有效响应。请核对颜色、音调和 coverage。自主模式若只返回一种模态会提示部分覆盖。音乐模型单独设置时，请另用 music_listen 验证。若 400，检查模型权限、网关字段和请求体限制。401/403 检查所选提供商凭据。账本写入失败会在发送前阻止新调用。
 
-## 开启听歌
+## 工具与附件
 
-1. 给运行 DSH 的服务进程设置 `MEDIA_SENSE_API_KEY`，使用有对应模型权限的 API 凭据。不要贴进聊天、仓库或共享设置。launchd 启动的服务需要在其启动环境配置，SSH 终端里的 export 不会改变已启动的服务。
-2. 将上面的 `allowRemote` 设为 true，重启服务。默认发往 `https://api.openai.com/v1/responses`，模型为 `gpt-6.3-astra`。若使用网关，通过环境变量 `MEDIA_SENSE_ENDPOINT` 指定**完整** Responses URL，`MEDIA_SENSE_MODEL` 指定模型 ID。只接受 HTTPS 或回环 HTTP，不跟随重定向。先确认端点可信并支持相关字段。
-3. 将自己可分享的音频复制到媒体目录，命名为 demo.m4a，然后发给主模型以下要求。
-
-> 请用 music_listen 听 demo.m4a 的前 15 秒，描述旋律与配器变化。把时间点和不确定的地方标出来。
-
-短于 15 秒时请修改时长。可用同一参数再调一次，缓存命中时 cached 为 true，usage.requests 为 0。若接口返回 400，先检查网关是否支持 input_audio、模型名称和请求体大小。401/403 先查 API Key 和项目权限。插件不会打印上游错误正文。调用不使用 ChatGPT 订阅额度。
-
-## 四个工具
-
-| 工具 | 发送内容 | 示例参数 |
+| 工具 | 用途 | 示例参数 |
 | --- | --- | --- |
-| media_probe | 本机探测，插件不调用外部 API | `{"file":"demo.m4a"}` |
-| music_listen | 音轨，侧重旋律、情绪和配器 | `{"file":"demo.m4a","start":30,"seconds":15,"focus":"副歌前有什么变化？"}` |
-| audio_listen | 语音、环境声或视频音轨 | `{"file":"clip.mp4","seconds":10}` |
-| video_watch | 默认均匀抽帧及可用音轨 | `{"file":"clip.mp4","start":5,"seconds":10}` |
+| media_probe | 探测时长、音视频轨、默认音轨输入估价 | `{"file":"demo.m4a"}` |
+| music_listen | 旋律、配器、情绪变化 | `{"file":"attachment:1","seconds":15,"focus":"副歌前发生了什么变化？"}` |
+| audio_listen | 语音、环境声、视频音轨 | `{"file":"clip.mp4","seconds":10}` |
+| video_watch | 均匀抽帧与同步音轨 | `{"file":"clip.mp4","start":5,"seconds":10}` |
 
-- file 是媒体根目录内的相对路径，支持子目录。只接受本机普通媒体文件，拒绝 URL、上级路径和越界软链接。不支持直接解析 Discord/DSH 附件 ID、流媒体、播放列表或网页链接。请使用专用、受信任的目录，避免其他进程在处理时替换文件。
-- start、seconds 单位为秒。省略时从零开始，最多处理配置上限。显式越界会报错。音频转成 24 kHz 单声道 PCM WAV，适合讨论旋律和段落，不适合判断左右声像、高频细节或精确扒谱。视频时间为采样目标，实际图像受源帧率和时间戳影响。
-- 工具以原片秒数返回 coverage（抽帧点、请求的音轨区间、被拒读次数）。观察仅供参考。画面和音轨长度不一致时解码结果可能短于请求区间。插件不会自动写入长期记忆。
+- 本地文件用媒体目录相对路径，不接受 URL、绝对路径或越界软链接。请只开放受信任的目录，避免处理时替换文件。允许远程分析后，具备工具权限的会话可发送该目录的片段，无逐次确认。
+- 启用“读取本轮 DSH 与 Discord 附件”后，按出现顺序用 attachment:1、attachment:2 引用当前轮次用户文件，无需 mediaRoot。DSH file 引用经宿主附件流读取，临时副本在调用结束后删除。Discord 适配 @xmanrui/dsh-im 5.14.1 的 discord- 来源及 dsh_im_files 清单，只读会话本地工作区 .dsh-im/inbound 下对应文件，不扫描目录、不下载链接。IM 清单来自消息文本，不是身份凭证，仅对可信会话启用。单附件最多 128 MiB。若桥接端只发链接、会话没有本地 cwd 或文件已清理，请重新发送文件和问题。宿主和 IM 的原件保留策略独立。
+- start、seconds 均为秒。显式越界报错。音频统一为 24 kHz 单声道 WAV，不能用于立体声像或精确混音判断。帧时间为采样目标。coverage 记录原片采样点、请求的音轨范围和拒绝次数。图音不同长时实际音轨可能更短。
+- video_watch 传 `"adaptive":true` 可使用 video_read。模型只能在虚拟选段内请求音轨、元数据和裁切画面。每次最多 4 次 HTTP 请求、每轮最多 8 个调用、最高 8 FPS，重读累计计入帧数及音频时长。无状态回放会重复产生输入成本。普通模式不依赖 storyboard，也未进行镜头检测。
 
-### 自主看片（实验）
+## 预算与隐私
 
-开启 allowAdaptive 后，显式传 `"adaptive":true` 给 video_watch。模型收到以选段为起点的虚拟视频引用，可请求 metadata、裁切画面和音轨。原文件留在本机。采用 store:false 和加密推理项回放，保留 compression。每次分析最多 4 次 HTTP 请求，每轮至多 8 个工具调用，采样最高 8 FPS，累计帧数不超过 maxFrames，音频累计时长不超过选段。超限返回诊断供模型调整。超出轮次后终止，不自动回退或重试。
+默认每日 $0.50、用户分享每次 $0.20、自主每次 $0.05，任一为 0 即阻止相应新请求。按 UTC+8 午夜换日。当前轮次有 source.kind=user 的用户消息按 shared 计，其他按 auto 计。若主动插件也模拟 user 消息，会归为 shared。测试单列 test，使用分享单次上限。均为软预算，真正的消费硬限额请在上游设置。
 
-默认均匀抽帧不依赖其他插件。当前未接入 dsh-video-storyboard 的镜头检测或字幕索引。遇到快速剪辑时，可先缩短选段再查看。
+每次 HTTP 请求前用 SQLite 事务预留估算输入及最大输出，超额即停。收到 usage.cost 时按上游美元金额记账，否则按 usage 的输入、输出 token 估算。字段缺失或传输失败保留预留额，标为待确认，无自动对账。默认估价每百万输入 $8、输出 $40，按模型自行调整，共用一组费率。估价未精确建模缓存和多模态倍率，实际费用可能超过估算。账本位于 `$DSH_HOME/media-sense/usage.sqlite`，未设置 DSH_HOME 时使用 ~/.dsh/media-sense，可设 MEDIA_SENSE_STATE_DIR 覆盖。相同目录的 profile 共享预算。保存时间、来源类别、提供商、请求模型、金额及依据，不记录密钥和素材。
 
-## 预算与数据边界
+| 配置 | 默认 |
+| --- | --- |
+| dailyUSD / sharedUSD / autoUSD | 0.50 / 0.20 / 0.05 |
+| inputRate / outputRate | 8 / 40 |
+| maxAudioSeconds / maxVideoSeconds | 300 / 30 秒 |
+| maxFrames / maxCallsPerTurn | 6 帧 / 2 次分析 |
+| maxOutput | 每请求 768 tokens（含推理） |
 
-| 配置 | 默认 | 含义 |
-| --- | ---: | --- |
-| maxAudioSeconds | 300 | 听音/音乐单次秒数，最大 360 |
-| maxVideoSeconds | 30 | 视频单次秒数，最大 90 |
-| maxFrames | 6 | 默认均匀采样数量，或自主读取总上限，最大 16 |
-| maxCallsPerTurn | 2 | 每会话每轮未命中缓存的分析次数，失败也占用 |
-| maxOutput | 1200 | 每个 Responses 请求的输出 token 上限，含推理 |
+自主调用未指定长度时最多 60 秒音频或 15 秒视频，自主视频至多 2 帧。指定长度仍受配置及美元预算约束。每会话最多缓存 16 条分析，30 分钟失效，缓存命中不发请求。插件不附带对话历史、人设或长期记忆，focus 可能含敏感信息，工具参数和结果可能进入会话。store:false 不保证上游零留存。
 
-远程分析启用后，能使用工具的会话可以请求目录内的文件，无逐次确认。仅放入允许发往该端点的素材。插件发送选段、必要时间信息和 focus，不自动附加历史、人设或本地路径。主模型生成的 focus 仍可能包含敏感信息。探测结果、文件相对路径及分析结论可能进入 DSH 会话。store:false 不保证网关或服务端零留存。
-
-缓存仅在内存中，按会话、文件路径及文件状态、请求参数、模型与端点区分，最多 16 条，30 分钟后失效。重启清空。media_probe 的 estimatedAudioInputUSD 以每分钟 1200 计费 token、每百万 8 美元估算默认音频输入，不含画面、文本、输出和多轮重放。usage 累加上游返回的计数，missing 表示计数不完整。预算限制调用规模，不能保证美元硬上限。
-
-## 开发
+## 开发与验证
 
 ```sh
 npm ci
@@ -88,8 +90,4 @@ npm test
 npm pack
 ```
 
-测试只访问本机回环地址，临时生成素材，使用假的 Key。入口 index.js 管理工具和预算，lib/media.js 管理本地解码，lib/astra.js 管理请求与客户端读片。卸载使用 `dsh plugin --profile web remove dsh-plugin-media-sense`，同时移除相应 profile 覆盖项。
-
-下一步优先验证真实端点的音频、图音混合与客户端读片，再考虑 DSH 附件授权、分镜复用、双版本 Demo 对比和本地乐理分析。
-
-参考 [音频理解](https://developers.openai.com/api/docs/guides/audio-understanding) · [视频理解](https://developers.openai.com/api/docs/guides/tools-video-understanding) · [模型价格](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
+Linux / Node 24 / DSH 0.3.0-rc.4 下验证过 Web 设置、安装及探测。测试使用真实 FFmpeg、模拟 Responses 和附件样本，不需要付费凭据。尚未完成真实 OpenRouter、Magpie、Discord 和 macOS 联调。卸载用 `dsh plugin --profile web remove dsh-plugin-media-sense`，再移除相应 profile 覆盖项。
