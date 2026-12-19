@@ -802,6 +802,25 @@ test('network failures retain a safe phase, domain and reason', async () => {
   )
 })
 
+test('HTTPS downgrade during a direct download is reported as a redirect failure', async (t) => {
+  const raw = 'https://public.test/downgrade'
+  cfg.allowNetwork = true
+  cfg.mediaHosts = 'public.test'
+  wire(t, (u) =>
+    u.pathname === '/downgrade'
+      ? { status: 302, headers: { location: 'http://public.test/final' } }
+      : { body: ['unreachable'] },
+  )
+  turn([{ type: 'text', text: raw }])
+  await assert.rejects(call('media_probe', { file: raw }), (error) => {
+    assert.equal(error.stage, 'redirect')
+    assert.equal(error.code, 'DOWNGRADE')
+    assert.match(error.message, /短链跳转阶段失败/)
+    assert.match(error.message, /HTTPS 降级/)
+    return true
+  })
+})
+
 test('b23 short links accepting a 200 landing response still reach yt-dlp safely', async (t) => {
   cfg.allowNetwork = true
   cfg.proactiveNetwork = true
