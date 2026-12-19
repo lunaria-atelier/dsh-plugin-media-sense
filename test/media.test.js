@@ -736,6 +736,111 @@ test('public DNS pinning rejects all mixed, private, loopback and reserved answe
   )
 })
 
+test('Bilibili share URLs remove tracking parameters while preserving playback position', () => {
+  const raw =
+    'https://www.bilibili.com/video/BVtest?p=2&spm_id_from=333&vd_source=secret&t=37&foo=keep&share_session_id=session'
+  const options = {
+    allowNetwork: true,
+    proactiveNetwork: false,
+    mediaHosts: 'www.bilibili.com',
+  }
+  const source = networkSource(raw, options, { origin: 'user', urls: new Set([raw]) })
+  assert.equal(source.platform, 'bilibili')
+  assert.equal(source.url, 'https://www.bilibili.com/video/BVtest?p=2&t=37&foo=keep')
+  assert.doesNotMatch(source.url, /spm_id_from|vd_source|share_session_id/)
+  assert.throws(
+    () => networkSource(source.url, options, { origin: 'user', urls: new Set([raw]) }),
+    /本轮/,
+  )
+})
+
+test('Fake-IP answers explain the Stash or Clash remediation and expose no address', async () => {
+  await assert.rejects(
+    pin('cdn.example.org', async () => ['8.8.8.8', '198.19.42.7']),
+    (error) => {
+      assert.equal(error.stage, 'dns')
+      assert.equal(error.code, 'FAKE_IP')
+      assert.equal(error.host, 'cdn.example.org')
+      assert.match(error.message, /Fake-IP/)
+      assert.match(error.message, /Stash|Clash/)
+      assert.doesNotMatch(error.message, /198\.19\.42\.7/)
+      return true
+    },
+  )
+})
+
+test('network failures retain a safe phase, domain and reason', async () => {
+  await assert.rejects(
+    pin('media.example.org', async () => {
+      throw Error('ENOTFOUND media.example.org')
+    }),
+    (error) => {
+      assert.equal(error.stage, 'dns')
+      assert.equal(error.code, 'DNS')
+      assert.equal(error.host, 'media.example.org')
+      assert.match(error.message, /DNS 解析阶段失败（media\.example\.org）/)
+      assert.match(error.message, /DNS 查询失败/)
+      assert.doesNotMatch(error.message, /ENOTFOUND/)
+      return true
+    },
+  )
+  const raw = 'https://unlisted.example.org/media'
+  assert.throws(
+    () =>
+      networkSource(
+        raw,
+        { allowNetwork: true, proactiveNetwork: false, mediaHosts: 'www.bilibili.com' },
+        { origin: 'user', urls: new Set([raw]) },
+      ),
+    (error) => {
+      assert.equal(error.stage, 'entry')
+      assert.equal(error.code, 'POLICY')
+      assert.match(error.message, /入口校验阶段失败（unlisted\.example\.org）/)
+      assert.match(error.message, /允许范围/)
+      return true
+    },
+  )
+})
+
+test('b23 short links accepting a 200 landing response still reach yt-dlp safely', async (t) => {
+  cfg.allowNetwork = true
+  cfg.proactiveNetwork = true
+  cfg.mediaHosts = 'b23.tv'
+  const source = networkSource(
+    'https://b23.tv/demo?share_session_id=secret',
+    cfg,
+    { origin: 'auto' },
+  )
+  const requested = []
+  wire(t, (u) => {
+    requested.push(u.href)
+    return { status: 200, body: ['landing page'] }
+  })
+  const info = {
+    duration: 3,
+    title: 'Short fixture',
+    formats: [
+      {
+        protocol: 'https',
+        url: 'https://cdn.bilivideo.com/song?token=keep',
+        acodec: 'aac',
+        vcodec: 'none',
+      },
+    ],
+  }
+  const binary = join(root, 'yt-dlp')
+  await writeFile(binary, '#!/usr/bin/env node\nconsole.log(' + JSON.stringify(JSON.stringify(info)) + ')')
+  await chmod(binary, 0o700)
+  const old = process.env.PATH
+  process.env.PATH = root + ':' + old
+  t.after(() => {
+    process.env.PATH = old
+  })
+  const result = await inspect(source, root, AbortSignal.timeout(5000))
+  assert.equal(result.meta.title, 'Short fixture')
+  assert.deepEqual(requested, ['https://b23.tv/demo'])
+})
+
 // Replace only the wire and DNS in these tests. Exercise the URL policy,
 // redirects, streamed limits, decoder, session and Responses transport.
 function wire(t, route) {

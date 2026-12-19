@@ -1,6 +1,14 @@
-# dsh-plugin-media-sense · 0.3.1
+# dsh-plugin-media-sense · 0.3.2
 
 DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg 选片，按需把选段发往支持 OpenAI Responses 媒体输入的端点。远程分析、本轮附件和自主读片分别授权，安装时均关闭。
+
+## 0.3.2 · B 站短链与网络诊断
+
+- 兼容 b23.tv 短链的 200 落地页与常见 3xx 跳转。每一跳继续校验允许的域名、公网 IPv4 和 HTTPS，不放宽 SSRF 防护。
+- B 站分享链接在完成本轮原始链接授权后自动移除 buvid、mid、share_session_id、vd_source 等设备标识和分享会话参数，保留 BV 号、分 P、时间定位及未识别的业务参数。已签名的 CDN 轨道 URL 不会被重写。
+- 网络失败会标注入口校验、DNS 解析、短链跳转、元数据获取或媒体下载阶段，并显示安全的目标域名和经过清洗的原因。
+- 识别 198.18.0.0/15 Fake-IP 结果时，会提示 Stash、Clash 用户改用真实 DNS 或加入 Fake-IP 排除列表。
+- 新增 4 项离线网络回归，覆盖分享参数清洗、Fake-IP、阶段化错误和 b23.tv 200 落地页。
 
 ## 0.3.1 · 平台元数据与 VBR 尾部修正
 
@@ -76,7 +84,7 @@ DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg �
 ```sh
 # macOS 如未安装 FFmpeg
 brew install ffmpeg
-dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.3.1.tgz"
+dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.3.2.tgz"
 # 或
 dsh plugin --profile web add github:lunaria-atelier/dsh-plugin-media-sense
 ```
@@ -176,4 +184,4 @@ node test/agent-loop.mjs ../dsh03
 
 测试启动临时 Web profile，使用本地模型适配器、合成音频和回环 Responses 服务。检查真实首步请求头、同轮工具稳定性、用户与主动回合、模拟 Discord / QQ 清单、预设切换及命令权限。退出后清理临时目录。
 
-Linux / Node 24 / DSH 0.2.2-rc.5 与 0.3.0-rc.4 下验证过安装、本地探测、Web 设置保存及远程开关动态注册。测试使用真实 FFmpeg、模拟 Responses 和附件样本，不需要付费凭据。0.3.0 的网络测试使用模拟传输、提取器样本和本地 Responses，尚未完成真实平台链接与 macOS 的端到端验证。卸载用 `dsh plugin --profile web remove dsh-plugin-media-sense`，再移除相应 profile 覆盖项。
+Linux / Node 24 / DSH 0.2.2-rc.5 与 0.3.0-rc.4 下验证过安装、本地探测、Web 设置保存及远程开关动态注册。测试使用真实 FFmpeg、模拟 Responses 和附件样本，不需要付费凭据。0.3.2 的 47 项测试覆盖模拟传输、提取器样本、b23.tv 200/302 跳转、参数清洗、Fake-IP 和阶段化网络错误，尚未完成真实平台链接与 macOS 的端到端验证。卸载用 `dsh plugin --profile web remove dsh-plugin-media-sense`，再移除相应 profile 覆盖项。
