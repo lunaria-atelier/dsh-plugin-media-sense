@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { apply, Config } from '../index.js'
 
-let root, server, methods, dispose, cfg, exec, sent, reply, receipt, attachments
+let root, server, methods, dispose, cfg, exec, sent, reply, receipt, attachments, turnSeq
 const message = { type: 'message', content: [{ type: 'output_text', text: '测试观察' }] }
 const read = {
   type: 'video_read_call',
@@ -54,7 +54,14 @@ before(async () => {
     'copy',
     join(root, 'silent.mp4'),
   ])
-  execFileSync('ffmpeg', ['-v', 'error', '-i', join(root, '素材.mp4'), '-vn', join(root, 'demo.wav')])
+  execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-i',
+    join(root, '素材.mp4'),
+    '-vn',
+    join(root, 'demo.wav'),
+  ])
   await symlink(join(root, '..'), join(root, 'outside'))
   await writeFile(join(root, 'bad.mp3'), 'not media')
   server = createServer(async (req, res) => {
@@ -79,6 +86,7 @@ after(async () => {
   await rm(root, { recursive: true, force: true })
 })
 beforeEach(() => {
+  turnSeq = 1
   receipt = { input_tokens: 12, output_tokens: 5 }
   attachments = null
   sent = []
@@ -116,7 +124,7 @@ beforeEach(() => {
         }
       },
       tools: { register: (t) => methods.set(t.name, t) },
-      agents: { turnBoundaryOf: () => ({ openTurnStartSeq: 1 }) },
+      agents: { turnBoundaryOf: () => ({ openTurnStartSeq: turnSeq }) },
     },
     cfg,
   )
@@ -339,7 +347,12 @@ test('reservations enforce daily limits across requests, estimates and missing r
     maxOutput: 768,
     dailyUSD: daily().totalUSD + 0.05,
   }
-  const mock = { coverage: { frames: [] }, plan: { focus: '', seconds: 1 }, round: 0, hasAudio: true }
+  const mock = {
+    coverage: { frames: [] },
+    plan: { focus: '', seconds: 1 },
+    round: 0,
+    hasAudio: true,
+  }
   const settle = meter(c, 'shared', 'x').before(mock)
   assert.throws(() => meter(c, 'shared', 'x').before(mock), /今日/)
   assert.equal(settle({ input_tokens: 5, output_tokens: 1 }).basis, 'estimated')
@@ -392,10 +405,20 @@ test('rc.5 indexed events and snapshot fallback isolate the current turn', async
 })
 test('probe falls back to durations and rates, ignores artwork and malformed rates', () => {
   const audio = { codec_type: 'audio', duration: '2.5' }
-  const video = { codec_type: 'video', duration: '1', r_frame_rate: '30000/1001', width: 40, height: 90 }
+  const video = {
+    codec_type: 'video',
+    duration: '1',
+    r_frame_rate: '30000/1001',
+    width: 40,
+    height: 90,
+  }
   const data = {
     format: { duration: 'N/A' },
-    streams: [{ codec_type: 'video', duration: '300', disposition: { attached_pic: 1 } }, audio, video],
+    streams: [
+      { codec_type: 'video', duration: '300', disposition: { attached_pic: 1 } },
+      audio,
+      video,
+    ],
   }
   assert.equal(metadata(data).meta.duration_seconds, 2.5)
   assert.equal(metadata(data).meta.source_fps, 30000 / 1001)
@@ -520,4 +543,389 @@ test('0.3 scoped masks are applied and released on configuration and disposal', 
   assert.equal(hidden.length, 4)
   listeners['agent/disposed']({ agent })
   assert.equal(hidden.length, 0)
+})
+
+import { afterEach } from 'node:test'
+import { chmod } from 'node:fs/promises'
+import http from 'node:http'
+import https from 'node:https'
+import dns from 'node:dns/promises'
+import { Readable } from 'node:stream'
+import { EventEmitter } from 'node:events'
+import { pin, tracks, networkSource } from '../lib/network.js'
+
+afterEach(() => dispose?.())
+
+test('IM path must match the current manifest; scoped id survives removal of the staged file', async () => {
+  const dir = '.dsh-im/inbound/20261219-021500-TFRD45'
+  const file = dir + '/01-track.wav'
+  await mkdir(join(root, dir), { recursive: true })
+  await copyFile(join(root, 'demo.wav'), join(root, file))
+  const text =
+    '<dsh_im_files>\n' + JSON.stringify({ files: [{ path: file }] }) + '\n</dsh_im_files>'
+  turn([{ type: 'text', text }], 'discord-123')
+  cfg.mediaRoot = root
+  await assert.rejects(call('media_probe', { file }), /启用/)
+  cfg.allowAttachments = true
+  await assert.rejects(call('media_probe', { file: './' + file }), /本轮/)
+  await assert.rejects(call('media_probe', { file: dir + '/02-track.wav' }), /本轮/)
+  cfg.mediaRoot = ''
+  await assert.rejects(call('media_probe', { file: 'track.wav' }), /attachment:1/)
+  const first = await call('audio_listen', { file, seconds: 1 })
+  assert.equal(first.media_id, (await call('media_probe', { file: 'attachment:1' })).media_id)
+  await rm(join(root, file))
+  const session = exec.agent.session
+  session.readEvents = async () => [
+    { type: 'user/message', data: { source: { kind: 'user' }, content: [] } },
+  ]
+  await assert.rejects(call('media_probe', { file }), /本轮/)
+  const resume = { file: first.media_id, resume: true }
+  const next = await call('audio_listen', resume)
+  assert.equal(next.start, 1)
+  assert.equal(next.completed, true)
+  assert.equal(sent.length, 2)
+  assert.match(JSON.stringify(sent[1]), /previous_observation/)
+  cfg.allowAttachments = false
+  await assert.rejects(call('media_probe', resume), /启用/)
+  cfg.allowAttachments = true
+  session.header.agentPreset = 'other'
+  await assert.rejects(call('media_probe', resume), /过期/)
+  turn([])
+  await assert.rejects(call('media_probe', resume), /过期/)
+})
+
+test('resume fills gaps, replay does not double count, viewing only reports sampled windows', async () => {
+  cfg.maxCallsPerTurn = 6
+  const first = await call('music_listen', { start: 1, seconds: 1 })
+  const file = first.media_id
+  assert.equal(first.next_start, 0)
+  const next = await call('music_listen', { file, resume: true })
+  assert.equal(next.seconds, 1)
+  assert.equal(next.next_start, 2)
+  const replay = await call('music_listen', { file, start: 1, seconds: 1 })
+  assert.equal(replay.cached, true)
+  assert.deepEqual(replay.covered_audio, [[0, 2]])
+  const final = await call('music_listen', { file, resume: true })
+  assert.equal(final.completed, true)
+  assert.equal((await call('music_listen', { file, resume: true })).usage.requests, 0)
+  const watched = await call('video_watch', { file, seconds: 1 })
+  assert.equal(watched.next_start, 1)
+  assert.equal(watched.completed, false)
+  const end = await call('video_watch', { file, resume: true })
+  assert.equal(end.sampling_complete, true)
+  assert.equal(end.completed, false)
+  assert.equal(end.frame_count, 6)
+  assert.equal(sent.length, 5)
+})
+
+test('complete stops on per-media soft budget or per-turn cap and preserves progress', async () => {
+  cfg.maxAudioSeconds = 1
+  cfg.mediaUSD = 0.05
+  receipt.cost = 0.03
+  const first = await call('audio_listen', { complete: true })
+  assert.match(first.stopped, /累计/)
+  assert.equal(first.next_start, 1)
+  assert.equal(sent.length, 1)
+  assert.equal(first.media_usd, 0.03)
+  turn([])
+  cfg.mediaUSD = 1
+  const second = await call('audio_listen', { complete: true })
+  assert.equal(second.next_start, 2)
+  assert.equal(second.usage.requests, 2)
+  assert.equal(second.completed, false)
+  assert.match(second.stopped, /分段/)
+  assert.equal(sent.length, 3)
+})
+
+test('failed analysis does not advance progress or release a pending reservation', async () => {
+  cfg.mediaUSD = 0.05
+  reply = () => null
+  await assert.rejects(call('music_listen', { seconds: 1 }), /403/)
+  const result = await call('media_probe')
+  assert.deepEqual(result.covered_audio, [])
+  assert.ok(result.media_usd > 0)
+  await assert.rejects(call('music_listen', { file: result.media_id, resume: true }), /累计/)
+  assert.equal(sent.length, 1)
+})
+
+test('public DNS pinning rejects all mixed, private, loopback and reserved answers', async () => {
+  for (const ip of [
+    '127.0.0.1',
+    '10.0.0.1',
+    '100.64.1.2',
+    '172.19.1.1',
+    '192.168.1.1',
+    '169.254.169.254',
+    '::1',
+    '198.18.0.1',
+    '224.0.0.1',
+  ])
+    await assert.rejects(pin('cdn.example.org', async () => ['8.8.8.8', ip]))
+  assert.equal(await pin('cdn.example.org', async () => ['8.8.8.8']), '8.8.8.8')
+  const opt = { proactiveNetwork: true, mediaHosts: 'cdn.example.org,127.0.0.1' }
+  for (const url of [
+    'file:///etc/passwd',
+    'http://127.1/',
+    'https://a:b@cdn.example.org/x',
+    'http://cdn.example.org:8080',
+    'https://cdn.example.org.evil/x',
+  ])
+    assert.throws(() => networkSource(url, opt, { origin: 'auto' }))
+  assert.throws(() => tracks({ is_live: true }, 'youtube', true))
+  assert.deepEqual(
+    tracks(
+      { formats: [{ url: 'https://malicious.example/b', protocol: 'https', acodec: 'aac' }] },
+      'youtube',
+      true,
+    ),
+    [],
+  )
+})
+
+// Replace only the wire and DNS in these tests. Exercise the URL policy,
+// redirects, streamed limits, decoder, session and Responses transport.
+function wire(t, route) {
+  t.mock.method(dns, 'resolve4', async (host) =>
+    host === 'private.test' ? ['192.168.1.1'] : ['8.8.8.8'],
+  )
+  const get = (u, options) => {
+    options.lookup(u.hostname, {}, (err, address) => {
+      assert.ifError(err)
+      assert.equal(address, '8.8.8.8')
+    })
+    const req = new EventEmitter()
+    req.setTimeout = () => {}
+    const { status = 200, headers = {}, body = [] } = route(u)
+    queueMicrotask(() =>
+      req.emit('response', Object.assign(Readable.from(body), { headers, statusCode: status })),
+    )
+    return req
+  }
+  t.mock.method(http, 'get', get)
+  t.mock.method(https, 'get', get)
+}
+test('links require authorization and a current user message; validate each redirect and actual bytes', async (t) => {
+  const file = 'https://public.test/demo'
+  cfg.mediaHosts = 'public.test,private.test'
+  const bytes = await readFile(join(root, 'demo.wav'))
+  let count = 0
+  wire(t, (u) => {
+    count++
+    if (u.pathname === '/private')
+      return { status: 302, headers: { location: 'https://private.test/x' } }
+    if (u.pathname === '/other')
+      return { status: 302, headers: { location: 'https://other.test/x' } }
+    if (u.pathname === '/big') return { body: [Buffer.alloc(1024 ** 2), Buffer.alloc(16)] }
+    return { body: [bytes] }
+  })
+  turn([{ type: 'text', text: file }])
+  await assert.rejects(call('media_probe', { file }), /未开启/)
+  cfg.allowNetwork = true
+  await assert.rejects(call('media_probe', { file: file + '?x' }), /本轮/)
+  assert.equal(count, 0)
+  cfg.maxDownloadMiB = 1
+  for (const part of ['private', 'other', 'big']) {
+    const link = 'https://public.test/' + part
+    turn([{ type: 'text', text: link }])
+    await assert.rejects(call('media_probe', { file: link }), /范围|超出/)
+  }
+  assert.equal(count, 3)
+  turn([{ type: 'text', text: file }])
+  cfg.allowRemote = false
+  const result = await call('media_probe', { file })
+  assert.equal(result.has_audio, true)
+  assert.equal(sent.length, 0)
+  await call('media_probe', { file: result.media_id })
+  assert.equal(count, 4)
+  turn([], 'timer', 'notice')
+  await assert.rejects(call('media_probe', { file }), /未开启/)
+  cfg.proactiveNetwork = true
+  await call('media_probe', { file })
+  assert.equal(count, 5)
+})
+
+test('eight-minute platform share: metadata, 300s then 180s across turns with one audio download', async (t) => {
+  const url = 'https://b23.tv/demo'
+  const dest = join(root, 'long.wav')
+  execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=440:sample_rate=8000:duration=480',
+    dest,
+  ])
+  const body = [await readFile(dest)]
+  const requested = []
+  wire(t, (u) => {
+    requested.push(u.href)
+    if (u.hostname === 'b23.tv')
+      return { status: 302, headers: { location: 'https://www.bilibili.com/video/BVtest' } }
+    return { body }
+  })
+  const info = {
+    duration: 480,
+    title: 'Fixture',
+    formats: [
+      {
+        protocol: 'https',
+        url: 'https://cdn.bilivideo.com/song?token=redact',
+        acodec: 'aac',
+        vcodec: 'none',
+      },
+      {
+        protocol: 'https',
+        url: 'https://cdn.bilivideo.com/video',
+        acodec: 'aac',
+        vcodec: 'h264',
+        height: 360,
+      },
+    ],
+  }
+  const binary = join(root, 'yt-dlp')
+  await writeFile(
+    binary,
+    '#!/usr/bin/env node\nif(!process.argv.includes("--proxy")||!process.argv.includes("--skip-download")||process.env.MEDIA_SENSE_API_KEY)process.exit(1)\nconsole.log(' +
+      JSON.stringify(JSON.stringify(info)) +
+      ')',
+  )
+  await chmod(binary, 0o700)
+  const old = process.env.PATH
+  process.env.PATH = root + ':' + old
+  t.after(() => {
+    process.env.PATH = old
+  })
+  turn([{ type: 'text', text: '听听这首歌！' + url }])
+  cfg.allowNetwork = true
+  const peek = await call('media_probe', { file: url })
+  assert.equal(peek.duration_seconds, 480)
+  assert.deepEqual(requested, [url])
+  const file = peek.media_id
+  const first = await call('music_listen', { file })
+  assert.equal(first.next_start, 300)
+  assert.equal(first.remaining_seconds, 180)
+  turnSeq = 12
+  cfg.maxCallsPerTurn = 1
+  exec.agent.session.readEvents = async (start) => {
+    assert.equal(start, turnSeq)
+    return [
+      {
+        type: 'user/message',
+        data: { source: { kind: 'user' }, content: [{ type: 'text', text: '继续' }] },
+      },
+    ]
+  }
+  const end = await call('music_listen', { file, resume: true })
+  assert.equal(end.start, 300)
+  assert.equal(end.seconds, 180)
+  assert.equal(end.completed, true)
+  assert.deepEqual(end.covered_audio, [[0, 480]])
+  assert.deepEqual(requested, [url, info.formats[0].url])
+  assert.equal(sent.length, 2)
+  for (const [i, len] of [300, 180].entries()) {
+    const content = sent[i].input[0].content
+    assert.doesNotMatch(content[0].text, /b23|bilivideo|redact/)
+    assert.equal(Buffer.from(content[1].audio_url.split(',')[1], 'base64').length, len * 48000 + 44)
+  }
+})
+
+test('complete can finish two pieces, returns both receipts and does not replay the first piece', async () => {
+  cfg.maxAudioSeconds = 2
+  const result = await call('music_listen', { complete: true })
+  assert.equal(result.completed, true)
+  assert.equal(result.usage.requests, 2)
+  assert.equal(result.usage.charges.length, 2)
+  assert.deepEqual(
+    result.segments.map((p) => p.start),
+    [0, 2],
+  )
+  assert.equal(result.remaining_seconds, 0)
+  assert.equal(
+    (await call('music_listen', { file: result.media_id, complete: true })).usage.requests,
+    0,
+  )
+  assert.equal(sent.length, 2)
+})
+test('IDs expire, are revoked on dispose, and detect replaced source files', async (t) => {
+  const name = 'changed.wav'
+  await copyFile(join(root, 'demo.wav'), join(root, name))
+  const first = await call('media_probe', { file: name })
+  await copyFile(join(root, '素材.mp4'), join(root, name))
+  await assert.rejects(call('media_probe', { file: first.media_id }), /变化/)
+  const current = await call('media_probe', { file: name })
+  const now = Date.now()
+  const time = t.mock.method(Date, 'now', () => now + 31 * 60000)
+  await assert.rejects(call('media_probe', { file: current.media_id }), /过期/)
+  time.mock.restore()
+  const last = await call('media_probe')
+  dispose()
+  await assert.rejects(call('media_probe', { file: last.media_id }), { name: 'AbortError' })
+})
+
+test('temporary CONNECT proxy blocks non-platform destinations and private DNS answers', async (t) => {
+  const { withProxy } = await import('../lib/network.js')
+  const { once } = await import('node:events')
+  const { connect } = await import('node:net')
+  const lookups = []
+  t.mock.method(dns, 'resolve4', async (name) => {
+    lookups.push(name)
+    return ['127.0.0.1']
+  })
+  await withProxy('youtube', AbortSignal.timeout(3000), async (url) => {
+    for (const dest of [
+      'example.org:443',
+      'youtube.com:80',
+      'notyoutube.com:443',
+      'www.youtube.com:443',
+    ]) {
+      const client = connect(Number(new URL(url).port), '127.0.0.1')
+      const closed = once(client, 'close', { signal: AbortSignal.timeout(2500) })
+      client.on('data', () => assert.fail('unexpected tunnel'))
+      client.write('CONNECT ' + dest + ' HTTP/1.1\r\nHost: ' + dest + '\r\n\r\n')
+      await closed
+    }
+  })
+  assert.deepEqual(lookups, ['www.youtube.com'])
+})
+
+test('split progressive tracks merge locally, with one shared byte limit', async (t) => {
+  const { acquire } = await import('../lib/network.js')
+  const { probe } = await import('../lib/media.js')
+  const dir = await mkdtemp(join(root, 'split-'))
+  execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-i',
+    join(root, 'demo.wav'),
+    '-c:a',
+    'aac',
+    join(dir, 'track.m4a'),
+  ])
+  const video = await readFile(join(root, 'silent.mp4')),
+    audio = await readFile(join(dir, 'track.m4a'))
+  const source = { platform: 'youtube' }
+  const data = {
+    formats: [
+      { url: 'https://test.googlevideo.com/a', protocol: 'https', acodec: 'aac', vcodec: 'none' },
+      {
+        url: 'https://test.googlevideo.com/v',
+        protocol: 'https',
+        acodec: 'none',
+        vcodec: 'avc1',
+        height: 360,
+      },
+    ],
+  }
+  wire(t, (u) => ({ body: [u.pathname === '/a' ? audio : video] }))
+  const signal = AbortSignal.timeout(5000)
+  const bytes = video.length + audio.length
+  await acquire(source, { data }, dir, false, bytes, signal)
+  const { meta } = await probe(dir, 'clip', signal)
+  assert.equal(meta.has_audio, true)
+  assert.equal(meta.width, 160)
+  await assert.rejects(
+    acquire(source, { data }, await mkdtemp(join(root, 'limited-')), false, bytes - 1, signal),
+    /超出/,
+  )
 })

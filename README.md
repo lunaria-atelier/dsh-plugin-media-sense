@@ -1,10 +1,45 @@
-# dsh-plugin-media-sense · 0.2.2
+# dsh-plugin-media-sense · 0.3.0
 
 DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg 选片，按需把选段发往支持 OpenAI Responses 媒体输入的端点。远程分析、本轮附件和自主读片分别授权，安装时均关闭。
 
-## 从 0.2.1 升级
+## 0.3.0 · 链接分享与续听
 
-本版修复 [Issue #2 的复核项](https://github.com/lunaria-atelier/dsh-plugin-media-sense/issues/2#issuecomment-7860861081)。现有工具名、提供商、密钥和预算配置继续生效。
+原有四个工具、路由与 API Key 继续使用。升级后，**网络获取默认关闭，已授权附件会在本机暂存以便续听**。[Issue #2 实测反馈](https://github.com/lunaria-atelier/dsh-plugin-media-sense/issues/2#issuecomment-7864588420) 中的 Discord 清单原始相对路径已可直接传入。插件会精确核验本轮清单，无需设置 mediaRoot。跨轮请用返回的 `media_id`。
+
+### 给用户
+
+1. 只听 Discord 上传的歌曲，开启「读取本轮 DSH 与 dsh-im 附件」和「允许发送选段到所选端点」即可。
+2. 要分享平台链接，在 Mac 上安装 `brew install yt-dlp`。确认启动 DSH 的服务 PATH 能找到 yt-dlp、ffmpeg、ffprobe。打开「设置 → 视听感知 → 网络与续听 → 获取用户本轮分享的链接」。只接收用户分享时保持「允许主动联网获取媒体」关闭。
+3. 发送公开链接或附件，附上一句「听听这首歌」。默认一次最多 300 秒。下一轮说「接着听」即可让模型用上次返回的 ID 继续。想一次多听几段，可以明确说「请分段听完」。实际工具选择由主模型决定。
+
+### 给模型与插件开发者
+
+| 意图 | 工具和入参 |
+| --- | --- |
+| 先看时长 | media_probe `{"file":"https://www.bilibili.com/video/BV…"}` |
+| 听一段 | music_listen `{"file":"attachment:1","focus":"听听配器"}` |
+| 续听 | music_listen `{"file":"ms_…","resume":true}` |
+| 完整收听 | audio_listen 或 music_listen `{"file":"ms_…","complete":true}` |
+| 回放第 83 秒开始的 15 秒 | music_listen `{"file":"ms_…","start":83,"seconds":15}` |
+| 继续看下一段 | video_watch `{"file":"ms_…","resume":true}` |
+
+将示例中的链接和 ID 换成真实值。只有收到完整收听要求才使用 complete，不和 start、seconds 组合。它从首个空白区间开始，每段分别计费，最多处理本轮剩余次数，部分成功会带回进度及停止原因。普通调用超时 120 秒，完整收听 300 秒。主动回合不能使用 complete。预算不足时不要自动重试。
+
+- 音频进度按成功提交并得到有效观察的解码区间合并。八分钟音频默认先听 0–300 秒，返回 `remaining_seconds:180`、`next_start:300`，续听后 `covered_audio:[[0,480]]`。可用 media_probe 查询 audio_progress。重复同参数命中缓存不再请求。相邻续段可携带同工具、同模型和端点上一段观察的末尾 600 字。
+- 视频按抽样窗口 `sampled_windows` 续看。实际采样时间见 `coverage.frames`，实际音轨区间见 `covered_audio`。即使 `sampling_complete` 为真，视频也只抽取了部分帧，不能宣称逐帧看完。
+- `media_id` 只在同一活动会话和预设中使用。默认从创建起 30 分钟有效，最多保留 128 份，容量不足时先回收最早的空闲项。跨轮获取附件必须用 ID，原始路径或 attachment:N 只引用本轮消息。用户和主动回合分别重新校验权限。关闭会话、重启服务、修改来源权限、目录或缓存限制会使相应 ID 失效。
+- 附件和下载文件复制到系统临时目录下的私有目录。退出和过期时清理，强制终止或崩溃可能留下临时文件。本地媒体库文件按原路径检查是否变化。没有持久化播放记录，也不写入记忆服务。
+
+### 网络边界
+
+- 入口白名单按域名精确匹配，默认包括 B 站、b23.tv、YouTube、youtu.be 和 SoundCloud 的常用域名。其他 HTTP(S) 文件直链要添加源站和可能的重定向域名。普通用户回合只接受本轮消息实际包含的完整链接。自动获取有单独开关和域名限制。
+- 平台链接使用 yt-dlp 提取公开元信息，媒体传输由插件控制。media_probe 对平台只解析元信息，对直链需要下载后探测。听歌优先取独立音轨，看视频优先使用带音轨的文件或在本地合并分离音视频。下载所选完整文件或轨道后再截取片段，选段时长不等于下载量。最多同时执行两个网络任务。
+- 限默认端口、公网 IPv4、最多五次直链重定向。直链逐跳检查并绑定已核验的地址，HTTPS 不降级。平台提取通过回环 CONNECT 代理限制 HTTPS 目的域和地址，允许平台配套的 API 和 CDN 域名。仅下载直接可读的 HTTP(S) 轨道，不加载个人 yt-dlp 配置、插件或浏览器 Cookie。直播、合集、DRM、仅提供分片清单、需要登录或地区受限的内容可能不可用。不要分享含私人凭据的链接，工具参数会进入会话。
+- 若代理 DNS 返回 198.18.0.0/15 等保留地址，插件会拒绝访问。请为相关域名提供真实公网 DNS 解析。访问本地 Magpie 的配置与媒体下载权限相互独立。
+
+## 0.2.2 兼容性说明
+
+0.2.2 修复 [Issue #2 的复核项](https://github.com/lunaria-atelier/dsh-plugin-media-sense/issues/2#issuecomment-7860861081)。现有工具名、提供商、密钥和预算配置继续生效。
 
 - DSH 0.2.2-rc.5 在用户消息写入会话前就筛选工具。插件收到 `agent/inbox/claimed` 时只记录本轮起点，使已授权的工具在第一步可见。即使关闭主动探测，普通用户仍能直接要求听音频或看视频。执行时重新检查已写入的消息，未写入的内容不能授权上传或提供附件。
 - 空白会话切换预设后，工具可见性、实际调用和 `/media` 命令都按当前选择判断。优先读取 `presetForSession`，缺失时依次查询已挂载的预设和创建记录。配置排除列表后，无法识别预设或读取预设出错时拒绝访问。
@@ -35,7 +70,7 @@ DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg �
 ```sh
 # macOS 如未安装 FFmpeg
 brew install ffmpeg
-dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.2.2.tgz"
+dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.3.0.tgz"
 # 或
 dsh plugin --profile web add github:lunaria-atelier/dsh-plugin-media-sense
 ```
@@ -87,8 +122,8 @@ MEDIA_SENSE_MAGPIE_KEY=<专用网关密钥>
 | audio_listen | 语音、环境声、视频音轨 | `{"file":"clip.mp4","seconds":10}` |
 | video_watch | 均匀抽帧与同步音轨 | `{"file":"clip.mp4","start":5,"seconds":10}` |
 
-- 本地文件用媒体目录相对路径，不接受 URL、绝对路径或越界软链接。请只开放受信任的目录，避免处理时替换文件。允许远程分析后，具备工具权限的会话可发送该目录的片段，无逐次确认。
-- 启用“读取本轮 DSH 与 dsh-im 附件”后，按出现顺序用 `attachment:1`、`attachment:2` 引用当前轮次用户文件，无需 mediaRoot。DSH file 引用经宿主附件流读取，临时副本在调用结束后删除。单附件最多 128 MiB。
+- 本地文件用媒体目录相对路径，不接受绝对路径或越界软链接。网络链接走独立入口。请只开放受信任的目录，避免处理时替换文件。允许远程分析后，具备工具权限的会话可发送该目录的片段，无逐次确认。
+- 启用“读取本轮 DSH 与 dsh-im 附件”后，按出现顺序用 `attachment:1`、`attachment:2` 引用当前轮次用户文件，无需 mediaRoot。DSH file 引用经宿主附件流读取，读取后由会话缓存管理副本。单附件最多 128 MiB。
 - 按 @xmanrui/dsh-im 5.14.1 的 `rpcId` 前缀识别 `discord-`、`qq-`、`telegram-`、`weixin-`、`feishu-`、`slack-`、`matrix-`、`dingtalk-`、`wecom-`、`wecomapp-`、`whatsapp-`、`imessage-`、`email-`。桥接端须在消息末尾提供 `<dsh_im_files>` 清单并保留本地文件。能识别前缀不代表该渠道会暂存所有格式。
 - IM 清单来自消息文本，仅用于定位文件，无法验证发送者身份。插件只读取当前工作区 `.dsh-im/inbound/` 下符合暂存命名规则的路径，拒绝软链接，不扫描目录、不下载链接。桥接端只发链接、会话没有本地 cwd 或文件已清理时，请重新发送文件和问题。宿主和 IM 的原件保留策略独立。
 - start、seconds 均为秒。显式越界报错。音频统一为 24 kHz 单声道 WAV，不能用于立体声像或精确混音判断。帧时间为采样目标。coverage 记录原片采样点、请求的音轨范围和拒绝次数。图音不同长时实际音轨可能更短。
@@ -98,17 +133,20 @@ MEDIA_SENSE_MAGPIE_KEY=<专用网关密钥>
 
 默认每日 $0.50、用户分享每次 $0.20、自主每次 $0.05，任一为 0 即阻止相应新请求。按 UTC+8 午夜换日。当前轮次有 `source.kind=user` 且 `source.form` 非 `notice` 的消息按 shared 计，其他按 auto 计。若主动插件完全模拟普通用户输入，仍会归为 shared。测试单列 test，使用分享单次上限。均为软预算，真正的消费硬限额请在上游设置。
 
-每次 HTTP 请求前用 SQLite 事务预留估算输入及最大输出，超额即停。收到 usage.cost 时按上游美元金额记账，否则按 usage 的输入、输出 token 估算。字段缺失或传输失败保留预留额，标为待确认，无自动对账。默认估价每百万输入 $8、输出 $40，按模型自行调整，共用一组费率。估价未精确建模缓存和多模态倍率，实际费用可能超过估算。账本位于 `$DSH_HOME/media-sense/usage.sqlite`，未设置 DSH_HOME 时使用 ~/.dsh/media-sense，可设 MEDIA_SENSE_STATE_DIR 覆盖。相同目录的 profile 共享预算。保存时间、来源类别、提供商、请求模型、金额及依据，不记录密钥和素材。
+每份媒体另有累计软预算 mediaUSD，按当前 ID 汇总预留与结算，失效后重建 ID 会重新计算。ID 或链接变化不会清空每日账本。下载流量不计入模型预算。每次模型 HTTP 请求前用 SQLite 事务预留估算输入及最大输出，超额即停。收到 usage.cost 时按上游美元金额记账，否则按 usage 的输入、输出 token 估算。字段缺失或传输失败保留预留额，标为待确认，无自动对账。默认估价每百万输入 $8、输出 $40，按模型自行调整，共用一组费率。估价未精确建模缓存和多模态倍率，实际费用可能超过估算。账本位于 `$DSH_HOME/media-sense/usage.sqlite`，未设置 DSH_HOME 时使用 ~/.dsh/media-sense，可设 MEDIA_SENSE_STATE_DIR 覆盖。相同目录的 profile 共享预算。保存时间、来源类别、提供商、请求模型、金额及依据，不记录密钥和素材。
 
 | 配置 | 默认 |
 | --- | --- |
+| allowNetwork / proactiveNetwork | false / false |
+| maxDownloadMiB / maxCacheMiB / maxCacheMinutes | 128 / 512 / 30 |
+| mediaUSD | 0.20 |
 | dailyUSD / sharedUSD / autoUSD | 0.50 / 0.20 / 0.05 |
 | inputRate / outputRate | 8 / 40 |
 | maxAudioSeconds / maxVideoSeconds | 300 / 30 秒 |
 | maxFrames / maxCallsPerTurn | 6 帧 / 2 次分析 |
 | maxOutput | 每请求 768 tokens（含推理） |
 
-自主调用未指定长度时最多 60 秒音频或 15 秒视频，自主视频至多 2 帧。指定长度仍受配置及美元预算约束。每会话最多缓存 16 条分析，30 分钟失效，缓存命中不发请求。插件不附带对话历史、人设或长期记忆，focus 可能含敏感信息，工具参数和结果可能进入会话。store:false 不保证上游零留存。
+自主调用未指定长度时最多 60 秒音频或 15 秒视频，自主视频至多 2 帧。指定长度仍受配置及美元预算约束。每个媒体 ID 最多缓存 16 条分析，随 ID 失效，缓存命中不发请求。插件不附带对话历史、人设或长期记忆，focus 可能含敏感信息，工具参数和结果可能进入会话。store:false 不保证上游零留存。
 
 ## 开发与验证
 
@@ -132,4 +170,4 @@ node test/agent-loop.mjs ../dsh03
 
 测试启动临时 Web profile，使用本地模型适配器、合成音频和回环 Responses 服务。检查真实首步请求头、同轮工具稳定性、用户与主动回合、模拟 Discord / QQ 清单、预设切换及命令权限。退出后清理临时目录。
 
-Linux / Node 24 / DSH 0.2.2-rc.5 与 0.3.0-rc.4 下验证过安装、本地探测、Web 设置保存及远程开关动态注册。测试使用真实 FFmpeg、模拟 Responses 和附件样本，不需要付费凭据。尚未完成真实 OpenRouter、Magpie、IM 平台和 macOS 联调。卸载用 `dsh plugin --profile web remove dsh-plugin-media-sense`，再移除相应 profile 覆盖项。
+Linux / Node 24 / DSH 0.2.2-rc.5 与 0.3.0-rc.4 下验证过安装、本地探测、Web 设置保存及远程开关动态注册。测试使用真实 FFmpeg、模拟 Responses 和附件样本，不需要付费凭据。0.3.0 的网络测试使用模拟传输、提取器样本和本地 Responses，尚未完成真实平台链接与 macOS 的端到端验证。卸载用 `dsh plugin --profile web remove dsh-plugin-media-sense`，再移除相应 profile 覆盖项。

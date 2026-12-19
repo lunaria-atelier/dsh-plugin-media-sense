@@ -28,6 +28,13 @@
     "maxVideoSeconds": "视频秒数",
     "maxFrames": "视频帧数",
     "maxCallsPerTurn": "每轮调用次数",
-    "maxOutput": "单次输出 tokens"
+    "maxOutput": "单次输出 tokens",
+    "allowNetwork": "获取用户本轮分享的链接",
+    "proactiveNetwork": "允许主动联网获取媒体",
+    "mediaHosts": "入口域名白名单（逗号分隔）",
+    "maxDownloadMiB": "单次下载 MiB",
+    "maxCacheMiB": "缓存总量 MiB",
+    "maxCacheMinutes": "媒体保留分钟数",
+    "mediaUSD": "单份媒体累计"
   }
 }

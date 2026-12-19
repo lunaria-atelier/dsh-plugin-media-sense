@@ -53,6 +53,7 @@ try {
       env: {
         PATH: process.env.PATH,
         HOME: dir,
+        TMPDIR: dir,
         DSH_HOME: dir,
         TEST_LLM: pathToFileURL(llm).href,
         TEST_PROBE: String(probe),

@@ -28,6 +28,13 @@
     "maxVideoSeconds": "Video seconds",
     "maxFrames": "Frames",
     "maxCallsPerTurn": "Calls per turn",
-    "maxOutput": "Output tokens per request"
+    "maxOutput": "Output tokens per request",
+    "allowNetwork": "Fetch links shared in this turn",
+    "proactiveNetwork": "Allow autonomous media fetching",
+    "mediaHosts": "Allowed entry hosts (comma-separated)",
+    "maxDownloadMiB": "Download MiB",
+    "maxCacheMiB": "Cache MiB",
+    "maxCacheMinutes": "Retention in minutes",
+    "mediaUSD": "Per media session"
   }
 }

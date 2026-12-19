@@ -101,7 +101,7 @@ async function run(ctx, model) {
       const text = source.rpcId
         ? '<dsh_im_files>\n' + JSON.stringify({ files: [{ path }] }) + '\n</dsh_im_files>'
         : 'Listen'
-      model.file = source.rpcId ? 'attachment:1' : 'tone.wav'
+      model.file = label === 'Discord' ? path : source.rpcId ? 'attachment:1' : 'tone.wav'
       model.script = label === 'Web' || auto ? ['media_probe', 'audio_listen'] : ['audio_listen']
       received.length = 0
       agent.send(

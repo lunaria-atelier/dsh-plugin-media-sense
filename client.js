@@ -6,6 +6,18 @@ window.__ModuleLoader__.load({
     const id = 'dsh-plugin-media-sense',
       ns = 'settings.' + id
     const labels = {
+      allowNetwork: ['获取用户本轮分享的链接', 'Fetch links shared in this turn'],
+      proactiveNetwork: ['允许主动联网获取媒体', 'Allow autonomous media fetching'],
+      mediaHosts: ['入口域名白名单（逗号分隔）', 'Allowed entry hosts (comma-separated)'],
+      maxDownloadMiB: ['单次下载 MiB', 'Download MiB'],
+      maxCacheMiB: ['缓存总量 MiB', 'Cache MiB'],
+      maxCacheMinutes: ['媒体保留分钟数', 'Retention in minutes'],
+      mediaUSD: ['单份媒体累计', 'Per media session'],
+      network: ['网络与续听', 'Network and resume'],
+      netHint: [
+        '网络获取与模型上传独立授权。平台链接需 yt-dlp。附件与下载暂存在本机，仅在此会话内续用。',
+        'Fetching and model uploads have separate permissions. Platform links require yt-dlp. Attachments and downloads are cached locally for this session.',
+      ],
       title: ['视听感知', 'Media Sense'],
       routing: ['模型与连接', 'Models and connection'],
       provider: ['提供商', 'Provider'],
@@ -81,6 +93,10 @@ window.__ModuleLoader__.load({
       maxFrames: [1, 16],
       maxCallsPerTurn: [1, 6],
       maxOutput: [128, 4096],
+      mediaUSD: [0, 1000],
+      maxDownloadMiB: [1, 512],
+      maxCacheMiB: [1, 2048],
+      maxCacheMinutes: [1, 180],
     }
     const keys = {
       openrouter: 'MEDIA_SENSE_OPENROUTER_KEY',
@@ -242,6 +258,14 @@ window.__ModuleLoader__.load({
             toggle('allowAdaptive'),
           ),
           section(
+            'network',
+            toggle('allowNetwork'),
+            toggle('proactiveNetwork'),
+            field('mediaHosts'),
+            grid(field('maxDownloadMiB'), field('maxCacheMiB'), field('maxCacheMinutes')),
+            h('small', null, t('netHint')),
+          ),
+          section(
             'isolation',
             toggle('skipSubagents'),
             field('excludePresets', 'reflection, evolution'),
@@ -258,13 +282,13 @@ window.__ModuleLoader__.load({
           ),
           section(
             'budget',
-            grid(...numeric.slice(0, 3).map((k) => field(k))),
+            grid(...numeric.slice(0, 3).map((k) => field(k)), field('mediaUSD')),
             grid(...numeric.slice(3, 5).map((k) => field(k))),
             h('small', null, t('usage')),
           ),
           section(
             'limits',
-            grid(...numeric.slice(5).map((k) => field(k))),
+            grid(...numeric.slice(5, 10).map((k) => field(k))),
             h('small', null, t('check')),
             h('code', null, '/media test audio · /media test mixed · /media test adaptive'),
           ),
