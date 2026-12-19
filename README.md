@@ -1,6 +1,12 @@
-# dsh-plugin-media-sense · 0.3.0
+# dsh-plugin-media-sense · 0.3.1
 
 DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg 选片，按需把选段发往支持 OpenAI Responses 媒体输入的端点。远程分析、本轮附件和自主读片分别授权，安装时均关闭。
+
+## 0.3.1 · 平台元数据与 VBR 尾部修正
+
+- 平台链接的 `media_probe` 现在沿用轨道选择器的音视频判定。yt-dlp 省略纯音频格式的 `vcodec` 时，不会再误报存在视频画面。
+- `resume` / `complete` 遇到容器头时长比实际可解码 PCM 多出的不足 100 ms 尾部时，会将其视为不可单独请求的尾部并正确结束，不会反复续听同一小段。
+- 新增对应的 yt-dlp 元数据和 VBR MP3 回归测试，原有 0.3.0 行为保持不变。
 
 ## 0.3.0 · 链接分享与续听
 
@@ -70,7 +76,7 @@ DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg �
 ```sh
 # macOS 如未安装 FFmpeg
 brew install ffmpeg
-dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.3.0.tgz"
+dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.3.1.tgz"
 # 或
 dsh plugin --profile web add github:lunaria-atelier/dsh-plugin-media-sense
 ```

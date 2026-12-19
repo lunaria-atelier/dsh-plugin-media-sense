@@ -62,6 +62,21 @@ before(async () => {
     '-vn',
     join(root, 'demo.wav'),
   ])
+  execFileSync('ffmpeg', [
+    '-v',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=440:sample_rate=24000:duration=3',
+    '-c:a',
+    'libmp3lame',
+    '-q:a',
+    '2',
+    '-write_xing',
+    '1',
+    join(root, 'vbr.mp3'),
+  ])
   await symlink(join(root, '..'), join(root, 'outside'))
   await writeFile(join(root, 'bad.mp3'), 'not media')
   server = createServer(async (req, res) => {
@@ -552,9 +567,37 @@ import https from 'node:https'
 import dns from 'node:dns/promises'
 import { Readable } from 'node:stream'
 import { EventEmitter } from 'node:events'
-import { pin, tracks, networkSource } from '../lib/network.js'
+import { inspect, pin, tracks, networkSource } from '../lib/network.js'
 
 afterEach(() => dispose?.())
+
+test('platform metadata does not infer video from an omitted audio-only vcodec', async (t) => {
+  const info = {
+    duration: 3,
+    formats: [
+      {
+        protocol: 'https',
+        url: 'https://cdn.youtube.com/audio',
+        acodec: 'aac',
+      },
+    ],
+  }
+  const binary = join(root, 'yt-dlp')
+  await writeFile(binary, '#!/usr/bin/env node\nconsole.log(' + JSON.stringify(JSON.stringify(info)) + ')')
+  await chmod(binary, 0o700)
+  const old = process.env.PATH
+  process.env.PATH = root + ':' + old
+  t.after(() => {
+    process.env.PATH = old
+  })
+  const result = await inspect(
+    { platform: 'youtube', url: 'https://www.youtube.com/watch?v=fixture' },
+    root,
+    AbortSignal.timeout(5000),
+  )
+  assert.equal(result.meta.has_audio, true)
+  assert.equal(result.meta.has_video, false)
+})
 
 test('IM path must match the current manifest; scoped id survives removal of the staged file', async () => {
   const dir = '.dsh-im/inbound/20261219-021500-TFRD45'
@@ -635,6 +678,17 @@ test('complete stops on per-media soft budget or per-turn cap and preserves prog
   assert.equal(second.completed, false)
   assert.match(second.stopped, /分段/)
   assert.equal(sent.length, 3)
+})
+
+test('complete accepts an undecodable VBR container tail below the clip minimum', async () => {
+  cfg.maxAudioSeconds = 10
+  cfg.maxCallsPerTurn = 2
+  const result = await call('music_listen', { file: 'vbr.mp3', complete: true })
+  assert.equal(result.completed, true)
+  assert.equal(result.remaining_seconds, 0)
+  assert.deepEqual(result.covered_audio, [[0, 3]])
+  assert.equal(result.usage.requests, 1)
+  assert.equal(sent.length, 1)
 })
 
 test('failed analysis does not advance progress or release a pending reservation', async () => {
