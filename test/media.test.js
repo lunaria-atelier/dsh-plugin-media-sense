@@ -748,6 +748,16 @@ test('Bilibili share URLs remove tracking parameters while preserving playback p
   assert.equal(source.platform, 'bilibili')
   assert.equal(source.url, 'https://www.bilibili.com/video/BVtest?p=2&t=37&foo=keep')
   assert.doesNotMatch(source.url, /spm_id_from|vd_source|share_session_id/)
+  const crossPlatform = networkSource(
+    raw,
+    {
+      allowNetwork: true,
+      proactiveNetwork: false,
+      mediaHosts: 'www.bilibili.com,www.youtube.com,txl5.nexitech.cn',
+    },
+    { origin: 'user', urls: new Set([raw]) },
+  )
+  assert.deepEqual(crossPlatform.extraHosts, ['txl5.nexitech.cn'])
   assert.throws(
     () => networkSource(source.url, options, { origin: 'user', urls: new Set([raw]) }),
     /本轮/,
@@ -813,9 +823,9 @@ test('HTTPS downgrade during a direct download is reported as a redirect failure
   )
   turn([{ type: 'text', text: raw }])
   await assert.rejects(call('media_probe', { file: raw }), (error) => {
-    assert.equal(error.stage, 'redirect')
+    assert.equal(error.stage, 'download_redirect')
     assert.equal(error.code, 'DOWNGRADE')
-    assert.match(error.message, /短链跳转阶段失败/)
+    assert.match(error.message, /下载跳转阶段失败/)
     assert.match(error.message, /HTTPS 降级/)
     return true
   })
@@ -858,6 +868,54 @@ test('b23 short links accepting a 200 landing response still reach yt-dlp safely
   const result = await inspect(source, root, AbortSignal.timeout(5000))
   assert.equal(result.meta.title, 'Short fixture')
   assert.deepEqual(requested, ['https://b23.tv/demo'])
+})
+
+test('platform media redirects can use an explicit CDN host without weakening SSRF checks', async (t) => {
+  const { acquire } = await import('../lib/network.js')
+  const dir = await mkdtemp(join(root, 'pcdn-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const bytes = await readFile(join(root, 'demo.wav'))
+  const info = {
+    data: {
+      formats: [
+        {
+          protocol: 'https',
+          url: 'https://cdn.bilivideo.com/audio',
+          acodec: 'pcm_s16le',
+          vcodec: 'none',
+        },
+      ],
+    },
+  }
+  wire(t, (u) =>
+    u.hostname === 'cdn.bilivideo.com'
+      ? { status: 302, headers: { location: 'https://txl5.nexitech.cn/audio' } }
+      : { body: [bytes] },
+  )
+  const raw = 'https://www.bilibili.com/video/BVtest'
+  const configured = networkSource(
+    raw,
+    { allowNetwork: true, proactiveNetwork: false, mediaHosts: 'www.bilibili.com,txl5.nexitech.cn' },
+    { origin: 'user', urls: new Set([raw]) },
+  )
+  assert.deepEqual(configured.extraHosts, ['txl5.nexitech.cn'])
+  const blocked = { ...configured, extraHosts: [] }
+  await assert.rejects(
+    acquire(blocked, info, dir, true, bytes.length + 1, AbortSignal.timeout(5000)),
+    /下载跳转阶段失败（txl5\.nexitech\.cn）/,
+  )
+  const allowed = configured
+  await acquire(allowed, info, dir, true, bytes.length + 1, AbortSignal.timeout(5000))
+  assert.deepEqual(await readFile(join(dir, 'clip')), bytes)
+  assert.equal(
+    tracks(
+      { formats: [{ ...info.data.formats[0], url: 'https://txl5.nexitech.cn/audio' }] },
+      'bilibili',
+      true,
+      allowed.extraHosts,
+    ).length,
+    1,
+  )
 })
 
 // Replace only the wire and DNS in these tests. Exercise the URL policy,

@@ -1,6 +1,12 @@
-# dsh-plugin-media-sense · 0.3.2
+# dsh-plugin-media-sense · 0.3.3
 
 DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg 选片，按需把选段发往支持 OpenAI Responses 媒体输入的端点。远程分析、本轮附件和自主读片分别授权，安装时均关闭。
+
+## 0.3.3 · 平台媒体跳转兼容
+
+- 平台媒体轨道的 302 现在显示为“下载跳转”阶段，和 b23.tv 短链跳转分开，定位更准确。
+- `mediaHosts` 中用户明确添加的额外域名可以作为平台媒体的跳转目标和轨道地址。默认白名单中的其他平台域名不会因此互相放行，所有目标仍逐跳执行域名、公网 IPv4、端口和 HTTPS 校验。
+- 新增 PCDN 跳转回归，确认未显式放行的 `txl5.nexitech.cn` 会被拒绝，显式配置后可以继续下载。
 
 ## 0.3.2 · B 站短链与网络诊断
 
@@ -48,7 +54,7 @@ DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg �
 
 - 入口白名单按域名精确匹配，默认包括 B 站、b23.tv、YouTube、youtu.be 和 SoundCloud 的常用域名。其他 HTTP(S) 文件直链要添加源站和可能的重定向域名。普通用户回合只接受本轮消息实际包含的完整链接。自动获取有单独开关和域名限制。
 - 平台链接使用 yt-dlp 提取公开元信息，媒体传输由插件控制。media_probe 对平台只解析元信息，对直链需要下载后探测。听歌优先取独立音轨，看视频优先使用带音轨的文件或在本地合并分离音视频。下载所选完整文件或轨道后再截取片段，选段时长不等于下载量。最多同时执行两个网络任务。
-- 限默认端口、公网 IPv4、最多五次直链重定向。直链逐跳检查并绑定已核验的地址，HTTPS 不降级。平台提取通过回环 CONNECT 代理限制 HTTPS 目的域和地址，允许平台配套的 API 和 CDN 域名。仅下载直接可读的 HTTP(S) 轨道，不加载个人 yt-dlp 配置、插件或浏览器 Cookie。直播、合集、DRM、仅提供分片清单、需要登录或地区受限的内容可能不可用。不要分享含私人凭据的链接，工具参数会进入会话。
+- 限默认端口、公网 IPv4、最多五次直链重定向。直链逐跳检查并绑定已核验的地址，HTTPS 不降级。平台提取通过回环 CONNECT 代理限制 HTTPS 目的域和地址，允许平台配套的 API 和 CDN 域名，也允许用户在 `mediaHosts` 中显式添加的额外域名。仅下载直接可读的 HTTP(S) 轨道，不加载个人 yt-dlp 配置、插件或浏览器 Cookie。直播、合集、DRM、仅提供分片清单、需要登录或地区受限的内容可能不可用。不要分享含私人凭据的链接，工具参数会进入会话。
 - 若代理 DNS 返回 198.18.0.0/15 等保留地址，插件会拒绝访问。请为相关域名提供真实公网 DNS 解析。访问本地 Magpie 的配置与媒体下载权限相互独立。
 
 ## 0.2.2 兼容性说明
@@ -84,7 +90,7 @@ DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg �
 ```sh
 # macOS 如未安装 FFmpeg
 brew install ffmpeg
-dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.3.2.tgz"
+dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.3.3.tgz"
 # 或
 dsh plugin --profile web add github:lunaria-atelier/dsh-plugin-media-sense
 ```
@@ -184,4 +190,4 @@ node test/agent-loop.mjs ../dsh03
 
 测试启动临时 Web profile，使用本地模型适配器、合成音频和回环 Responses 服务。检查真实首步请求头、同轮工具稳定性、用户与主动回合、模拟 Discord / QQ 清单、预设切换及命令权限。退出后清理临时目录。
 
-Linux / Node 24 / DSH 0.2.2-rc.5 与 0.3.0-rc.4 下验证过安装、本地探测、Web 设置保存及远程开关动态注册。测试使用真实 FFmpeg、模拟 Responses 和附件样本，不需要付费凭据。0.3.2 的 48 项测试覆盖模拟传输、提取器样本、b23.tv 200/302 跳转、参数清洗、Fake-IP 和阶段化网络错误，尚未完成真实平台链接与 macOS 的端到端验证。卸载用 `dsh plugin --profile web remove dsh-plugin-media-sense`，再移除相应 profile 覆盖项。
+Linux / Node 24 / DSH 0.2.2-rc.5 与 0.3.0-rc.4 下验证过安装、本地探测、Web 设置保存及远程开关动态注册。测试使用真实 FFmpeg、模拟 Responses 和附件样本，不需要付费凭据。0.3.3 的 49 项测试覆盖模拟传输、提取器样本、b23.tv 200/302 跳转、参数清洗、Fake-IP、阶段化网络错误和显式 CDN 放行，尚未完成真实平台链接与 macOS 的端到端验证。卸载用 `dsh plugin --profile web remove dsh-plugin-media-sense`，再移除相应 profile 覆盖项。
