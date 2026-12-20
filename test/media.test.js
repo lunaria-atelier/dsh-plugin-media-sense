@@ -870,9 +870,106 @@ test('b23 short links accepting a 200 landing response still reach yt-dlp safely
   assert.deepEqual(requested, ['https://b23.tv/demo'])
 })
 
-test('platform media redirects can use an explicit CDN host without weakening SSRF checks', async (t) => {
+test('platform media redirects allow public HTTPS CDN hops without weakening SSRF checks', async (t) => {
   const { acquire } = await import('../lib/network.js')
   const dir = await mkdtemp(join(root, 'pcdn-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const bytes = await readFile(join(root, 'demo.wav'))
+  const makeInfo = (url = 'https://cdn.bilivideo.com/audio', protocol = 'https') => ({
+    data: {
+      formats: [
+        {
+          protocol,
+          url,
+          acodec: 'pcm_s16le',
+          vcodec: 'none',
+        },
+      ],
+    },
+  })
+  let target = 'https://zz12.yirujs.com/audio'
+  wire(t, (u) =>
+    u.hostname === 'cdn.bilivideo.com'
+      ? { status: 302, headers: { location: target } }
+      : { body: [bytes] },
+  )
+  const raw = 'https://www.bilibili.com/video/BVtest'
+  const baseSource = networkSource(
+    raw,
+    { allowNetwork: true, proactiveNetwork: false, mediaHosts: 'www.bilibili.com' },
+    { origin: 'user', urls: new Set([raw]) },
+  )
+  assert.deepEqual(baseSource.extraHosts, [])
+
+  // Dynamic public HTTPS CDN redirect succeeds without listing the ephemeral host in mediaHosts.
+  await acquire(baseSource, makeInfo(), dir, true, bytes.length + 1, AbortSignal.timeout(5000))
+  assert.deepEqual(await readFile(join(dir, 'clip')), bytes)
+
+  // Private IP target on dynamic redirect is still blocked by DNS pinning.
+  target = 'https://private.test/audio'
+  await assert.rejects(
+    acquire(baseSource, makeInfo(), dir, true, bytes.length + 1, AbortSignal.timeout(5000)),
+    (error) => {
+      assert.equal(error.stage, 'download_redirect')
+      assert.equal(error.code, 'DNS_POLICY')
+      return true
+    },
+  )
+
+  // Non-HTTPS external CDN hop is rejected even when the initial platform track used HTTP.
+  target = 'http://zz12.yirujs.com/audio'
+  await assert.rejects(
+    acquire(
+      baseSource,
+      makeInfo('http://cdn.bilivideo.com/audio', 'http'),
+      dir,
+      true,
+      bytes.length + 1,
+      AbortSignal.timeout(5000),
+    ),
+    (error) => {
+      assert.equal(error.stage, 'download_redirect')
+      assert.equal(error.code, 'HTTPS_REQUIRED')
+      return true
+    },
+  )
+
+  // Non-default port on external CDN hop is rejected.
+  target = 'https://zz12.yirujs.com:8443/audio'
+  await assert.rejects(
+    acquire(baseSource, makeInfo(), dir, true, bytes.length + 1, AbortSignal.timeout(5000)),
+    /下载跳转阶段失败/,
+  )
+
+  // Track entry URLs still require platform domains or explicit extraHosts.
+  const configured = networkSource(
+    raw,
+    { allowNetwork: true, proactiveNetwork: false, mediaHosts: 'www.bilibili.com,txl5.nexitech.cn' },
+    { origin: 'user', urls: new Set([raw]) },
+  )
+  assert.equal(
+    tracks(
+      { formats: [{ ...makeInfo().data.formats[0], url: 'https://txl5.nexitech.cn/audio' }] },
+      'bilibili',
+      true,
+      [],
+    ).length,
+    0,
+  )
+  assert.equal(
+    tracks(
+      { formats: [{ ...makeInfo().data.formats[0], url: 'https://txl5.nexitech.cn/audio' }] },
+      'bilibili',
+      true,
+      configured.extraHosts,
+    ).length,
+    1,
+  )
+})
+
+test('acquire falls back to alternate platform tracks when the first mirror fails', async (t) => {
+  const { acquire } = await import('../lib/network.js')
+  const dir = await mkdtemp(join(root, 'fallback-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const bytes = await readFile(join(root, 'demo.wav'))
   const info = {
@@ -880,42 +977,35 @@ test('platform media redirects can use an explicit CDN host without weakening SS
       formats: [
         {
           protocol: 'https',
-          url: 'https://cdn.bilivideo.com/audio',
+          url: 'https://estgcos.bilivideo.com/audio-direct',
+          acodec: 'pcm_s16le',
+          vcodec: 'none',
+        },
+        {
+          protocol: 'https',
+          url: 'https://mirrorhw.bilivideo.com/audio-pcdn',
           acodec: 'pcm_s16le',
           vcodec: 'none',
         },
       ],
     },
   }
-  wire(t, (u) =>
-    u.hostname === 'cdn.bilivideo.com'
-      ? { status: 302, headers: { location: 'https://txl5.nexitech.cn/audio' } }
-      : { body: [bytes] },
-  )
+  const seen = []
+  wire(t, (u) => {
+    seen.push(u.hostname)
+    if (u.hostname === 'mirrorhw.bilivideo.com')
+      return { status: 302, headers: { location: 'https://private.test/audio' } }
+    return { body: [bytes] }
+  })
   const raw = 'https://www.bilibili.com/video/BVtest'
-  const configured = networkSource(
+  const source = networkSource(
     raw,
-    { allowNetwork: true, proactiveNetwork: false, mediaHosts: 'www.bilibili.com,txl5.nexitech.cn' },
+    { allowNetwork: true, proactiveNetwork: false, mediaHosts: 'www.bilibili.com' },
     { origin: 'user', urls: new Set([raw]) },
   )
-  assert.deepEqual(configured.extraHosts, ['txl5.nexitech.cn'])
-  const blocked = { ...configured, extraHosts: [] }
-  await assert.rejects(
-    acquire(blocked, info, dir, true, bytes.length + 1, AbortSignal.timeout(5000)),
-    /下载跳转阶段失败（txl5\.nexitech\.cn）/,
-  )
-  const allowed = configured
-  await acquire(allowed, info, dir, true, bytes.length + 1, AbortSignal.timeout(5000))
+  await acquire(source, info, dir, true, bytes.length + 1, AbortSignal.timeout(5000))
+  assert.deepEqual(seen, ['mirrorhw.bilivideo.com', 'estgcos.bilivideo.com'])
   assert.deepEqual(await readFile(join(dir, 'clip')), bytes)
-  assert.equal(
-    tracks(
-      { formats: [{ ...info.data.formats[0], url: 'https://txl5.nexitech.cn/audio' }] },
-      'bilibili',
-      true,
-      allowed.extraHosts,
-    ).length,
-    1,
-  )
 })
 
 // Replace only the wire and DNS in these tests. Exercise the URL policy,
