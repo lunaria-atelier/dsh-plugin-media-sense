@@ -9,6 +9,7 @@
     "lib",
     "locale",
     "cordis.patch.yml",
+    "CHANGELOG.md",
     "README.md",
     "client.js"
   ],
