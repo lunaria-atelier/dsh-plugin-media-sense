@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-media-sense",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "在本地选取音视频片段，按需交给 Astra 理解音乐、语音与画面。",
   "type": "module",
   "main": "./index.js",
