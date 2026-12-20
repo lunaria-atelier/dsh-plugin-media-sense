@@ -1006,6 +1006,46 @@ test('acquire falls back to alternate platform tracks when the first mirror fail
   await acquire(source, info, dir, true, bytes.length + 1, AbortSignal.timeout(5000))
   assert.deepEqual(seen, ['mirrorhw.bilivideo.com', 'estgcos.bilivideo.com'])
   assert.deepEqual(await readFile(join(dir, 'clip')), bytes)
+
+  // Alternate tracks share a single cumulative download quota across fallback attempts.
+  const dir2 = await mkdtemp(join(root, 'fallback-quota-'))
+  t.after(() => rm(dir2, { recursive: true, force: true }))
+  const partial = Buffer.alloc(64, 1)
+  const splitInfo = {
+    data: {
+      formats: [
+        {
+          protocol: 'https',
+          url: 'https://estgcos.bilivideo.com/audio-part',
+          acodec: 'pcm_s16le',
+          vcodec: 'none',
+        },
+        {
+          protocol: 'https',
+          url: 'https://mirrorhw.bilivideo.com/audio-fail',
+          acodec: 'pcm_s16le',
+          vcodec: 'none',
+        },
+        {
+          protocol: 'https',
+          url: 'https://cdn.bilivideo.com/video-ok',
+          acodec: 'none',
+          vcodec: 'avc1',
+          height: 360,
+        },
+      ],
+    },
+  }
+  wire(t, (u) => {
+    if (u.hostname === 'mirrorhw.bilivideo.com') return { status: 502 }
+    return { body: [partial] }
+  })
+  // First plan downloads video (64 bytes) then fails on mirrorhw (502);
+  // fallback plan needs video (64) + audio (64) = 128 more bytes, exceeding limit 160.
+  await assert.rejects(
+    acquire(source, splitInfo, dir2, false, 160, AbortSignal.timeout(5000)),
+    /下载超出限制/,
+  )
 })
 
 // Replace only the wire and DNS in these tests. Exercise the URL policy,
