@@ -1,4 +1,4 @@
-# Changelog
+## Unreleased\n\n- 抽出可插拔 Provider 分析入口，保留现有 OpenAI Responses / Astra 行为。\n- 新增 Gemini 原生 `generateContent` 适配器，支持音频与本地抽帧图片。\n- 新增 OpenAI Chat 兼容适配器，可用于 Qwen-Omni 等兼容网关。\n- 缓存路由指纹加入 Provider 与协议，避免跨协议复用分析结果。\n\n# Changelog
 
 本文件记录 dsh-plugin-media-sense 的版本变更。
 
