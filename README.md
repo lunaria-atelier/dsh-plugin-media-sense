@@ -1,6 +1,6 @@
 # dsh-plugin-media-sense · 0.3.4
 
-DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg 选片，按需把选段发往支持 OpenAI Responses 媒体输入的端点。远程分析、本轮附件和自主读片分别授权，安装时均关闭。
+DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg 选片，按需把选段发往可插拔的多模态 Provider。当前内置 Responses、Gemini 原生和 OpenAI Chat 兼容适配器。远程分析、本轮附件和自主读片分别授权，安装时均关闭。
 
 版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 
@@ -83,12 +83,14 @@ dsh plugin --profile web add github:lunaria-atelier/dsh-plugin-media-sense
 
 在服务环境设置对应凭据，页面选提供商，填写模型 ID。密钥不会写入插件表单或发送给主模型。切换提供商时会清空页面上的模型覆盖项，保存前可放弃修改。服务环境变化需重启 DSH。
 
-| 提供商 | 服务环境变量 | 默认模型及端点 |
+| Provider | 服务环境变量 | 默认模型及协议 |
 | --- | --- | --- |
-| OpenRouter | `MEDIA_SENSE_OPENROUTER_KEY` | `openai/gpt-6.3-astra`，https://openrouter.ai/api/v1/responses |
-| Magpie | `MEDIA_SENSE_MAGPIE_KEY` 和 `MEDIA_SENSE_MAGPIE_ENDPOINT` | 填网关实际暴露的模型或分组 ID，环境变量为完整 Responses URL |
-| OpenAI | `MEDIA_SENSE_OPENAI_KEY` | `gpt-6.3-astra`，https://api.openai.com/v1/responses |
-| 沿用 0.1 | `MEDIA_SENSE_API_KEY`，可选 `MEDIA_SENSE_ENDPOINT`、`MEDIA_SENSE_MODEL` | 沿用旧配置，未指定时为 OpenAI 官方端点和模型 |
+| OpenRouter | `MEDIA_SENSE_OPENROUTER_KEY` | `openai/gpt-6.3-astra`，OpenAI Responses |
+| Magpie | `MEDIA_SENSE_MAGPIE_KEY` 和 `MEDIA_SENSE_MAGPIE_ENDPOINT` | 网关实际模型或分组 ID，Responses URL |
+| OpenAI | `MEDIA_SENSE_OPENAI_KEY` | `gpt-6.3-astra`，OpenAI Responses |
+| Gemini | `MEDIA_SENSE_GEMINI_KEY`，可选 `MEDIA_SENSE_GEMINI_ENDPOINT` | `gemini-2.5-flash`，原生 generateContent |
+| Qwen-Omni / Chat | `MEDIA_SENSE_QWEN_KEY`，可选 `MEDIA_SENSE_QWEN_ENDPOINT` | `qwen-omni-turbo`，OpenAI Chat 兼容 |
+| 沿用 0.1 | `MEDIA_SENSE_API_KEY`，可选 `MEDIA_SENSE_ENDPOINT`、`MEDIA_SENSE_MODEL` | 沿用旧配置，Responses |
 
 未指定 provider 时，若启动环境有旧版 MEDIA_SENSE_API_KEY，将选择 legacy，否则默认 openrouter。每类媒体优先用自己的模型 ID，留空再用默认模型。只发给选定端点，不做自动重试、换站或订阅渠道判断。网关内部的分组、账号轮转和后备路由由网关控制。如只打算使用 OpenRouter，在 Magpie 中给媒体单建只含 OpenRouter 的路由并检查后备配置。
 
