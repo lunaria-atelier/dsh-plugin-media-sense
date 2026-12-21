@@ -100,6 +100,8 @@ window.__ModuleLoader__.load({
     }
     const keys = {
       openrouter: 'MEDIA_SENSE_OPENROUTER_KEY',
+      gemini: 'MEDIA_SENSE_GEMINI_KEY',
+      qwen: 'MEDIA_SENSE_QWEN_KEY',
       magpie: 'MEDIA_SENSE_MAGPIE_ENDPOINT + MEDIA_SENSE_MAGPIE_KEY',
       openai: 'MEDIA_SENSE_OPENAI_KEY',
       legacy: 'MEDIA_SENSE_API_KEY · MEDIA_SENSE_ENDPOINT · MEDIA_SENSE_MODEL',
@@ -209,6 +211,8 @@ window.__ModuleLoader__.load({
           magpie: t('required'),
           openai: 'gpt-6.3-astra',
           openrouter: 'openai/gpt-6.3-astra',
+          gemini: 'gemini-2.5-flash',
+          qwen: 'qwen-omni-turbo',
           legacy: 'MEDIA_SENSE_MODEL',
         }[data.provider]
         return h(
@@ -238,6 +242,8 @@ window.__ModuleLoader__.load({
                   },
                   ...Object.entries({
                     openrouter: 'OpenRouter',
+                    gemini: 'Gemini',
+                    qwen: 'Qwen-Omni / Chat 兼容',
                     magpie: 'Magpie',
                     openai: 'OpenAI',
                     legacy: t('legacy'),

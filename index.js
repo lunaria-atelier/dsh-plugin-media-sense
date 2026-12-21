@@ -9,7 +9,7 @@ import { contextOf } from './lib/source.js'
 import { route } from './lib/route.js'
 import { meter } from './lib/budget.js'
 import { command } from './lib/command.js'
-import { analyze } from './lib/astra.js'
+import { analyze } from './lib/provider.js'
 
 export const name = 'dsh-plugin-media-sense'
 export const inject = ['tools', 'agents']
@@ -264,7 +264,7 @@ export function apply(ctx, config) {
         ? m.meta.duration_seconds
         : (m.meta.audio_duration_seconds ?? m.meta.duration_seconds)
       const status = () => progress(item, duration, video)
-      const channel = JSON.stringify([remote.endpoint, remote.model, tool])
+      const channel = JSON.stringify([remote.provider, remote.protocol, remote.endpoint, remote.model, tool])
       async function segment(plan, continuing) {
         check()
         m.signal.throwIfAborted()
