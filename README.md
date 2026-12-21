@@ -1,26 +1,8 @@
-# dsh-plugin-media-sense · 0.3.3
+# dsh-plugin-media-sense · 0.3.4
 
 DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg 选片，按需把选段发往支持 OpenAI Responses 媒体输入的端点。远程分析、本轮附件和自主读片分别授权，安装时均关闭。
 
-## 0.3.3 · 平台媒体跳转兼容
-
-- 平台媒体轨道的 302 现在显示为“下载跳转”阶段，和 b23.tv 短链跳转分开，定位更准确。
-- `mediaHosts` 中用户明确添加的额外域名可以作为平台媒体的跳转目标和轨道地址。默认白名单中的其他平台域名不会因此互相放行，所有目标仍逐跳执行域名、公网 IPv4、端口和 HTTPS 校验。
-- 新增 PCDN 跳转回归，确认未显式放行的 `txl5.nexitech.cn` 会被拒绝，显式配置后可以继续下载。
-
-## 0.3.2 · B 站短链与网络诊断
-
-- 兼容 b23.tv 短链的 200 落地页与常见 3xx 跳转。每一跳继续校验允许的域名、公网 IPv4 和 HTTPS，不放宽 SSRF 防护。
-- B 站分享链接在完成本轮原始链接授权后自动移除 buvid、mid、share_session_id、vd_source 等设备标识和分享会话参数，保留 BV 号、分 P、时间定位及未识别的业务参数。已签名的 CDN 轨道 URL 不会被重写。
-- 网络失败会标注入口校验、DNS 解析、短链跳转、元数据获取或媒体下载阶段，并显示安全的目标域名和经过清洗的原因。
-- 识别 198.18.0.0/15 Fake-IP 结果时，会提示 Stash、Clash 用户改用真实 DNS 或加入 Fake-IP 排除列表。
-- 新增 4 项离线网络回归，覆盖分享参数清洗、Fake-IP、阶段化错误和 b23.tv 200 落地页。
-
-## 0.3.1 · 平台元数据与 VBR 尾部修正
-
-- 平台链接的 `media_probe` 现在沿用轨道选择器的音视频判定。yt-dlp 省略纯音频格式的 `vcodec` 时，不会再误报存在视频画面。
-- `resume` / `complete` 遇到容器头时长比实际可解码 PCM 多出的不足 100 ms 尾部时，会将其视为不可单独请求的尾部并正确结束，不会反复续听同一小段。
-- 新增对应的 yt-dlp 元数据和 VBR MP3 回归测试，原有 0.3.0 行为保持不变。
+版本变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ## 0.3.0 · 链接分享与续听
 
@@ -48,7 +30,7 @@ DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg �
 - 音频进度按成功提交并得到有效观察的解码区间合并。八分钟音频默认先听 0–300 秒，返回 `remaining_seconds:180`、`next_start:300`，续听后 `covered_audio:[[0,480]]`。可用 media_probe 查询 audio_progress。重复同参数命中缓存不再请求。相邻续段可携带同工具、同模型和端点上一段观察的末尾 600 字。
 - 视频按抽样窗口 `sampled_windows` 续看。实际采样时间见 `coverage.frames`，实际音轨区间见 `covered_audio`。即使 `sampling_complete` 为真，视频也只抽取了部分帧，不能宣称逐帧看完。
 - `media_id` 只在同一活动会话和预设中使用。默认从创建起 30 分钟有效，最多保留 128 份，容量不足时先回收最早的空闲项。跨轮获取附件必须用 ID，原始路径或 attachment:N 只引用本轮消息。用户和主动回合分别重新校验权限。关闭会话、重启服务、修改来源权限、目录或缓存限制会使相应 ID 失效。
-- 附件和下载文件复制到系统临时目录下的私有目录。退出和过期时清理，强制终止或崩溃可能留下临时文件。本地媒体库文件按原路径检查是否变化。没有持久化播放记录，也不写入记忆服务。
+- 附件和下载文件复制到系统临时目录下的私有目录。退出和过期时清理，插件启动时会回收超过 24 小时的插件孤儿目录。本地媒体库文件按原路径检查是否变化。没有持久化播放记录，也不写入记忆服务。
 
 ### 网络边界
 
@@ -90,7 +72,7 @@ DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg �
 ```sh
 # macOS 如未安装 FFmpeg
 brew install ffmpeg
-dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.3.3.tgz"
+dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.3.4.tgz"
 # 或
 dsh plugin --profile web add github:lunaria-atelier/dsh-plugin-media-sense
 ```
@@ -190,4 +172,4 @@ node test/agent-loop.mjs ../dsh03
 
 测试启动临时 Web profile，使用本地模型适配器、合成音频和回环 Responses 服务。检查真实首步请求头、同轮工具稳定性、用户与主动回合、模拟 Discord / QQ 清单、预设切换及命令权限。退出后清理临时目录。
 
-Linux / Node 24 / DSH 0.2.2-rc.5 与 0.3.0-rc.4 下验证过安装、本地探测、Web 设置保存及远程开关动态注册。测试使用真实 FFmpeg、模拟 Responses 和附件样本，不需要付费凭据。0.3.3 的 49 项测试覆盖模拟传输、提取器样本、b23.tv 200/302 跳转、参数清洗、Fake-IP、阶段化网络错误和显式 CDN 放行，尚未完成真实平台链接与 macOS 的端到端验证。卸载用 `dsh plugin --profile web remove dsh-plugin-media-sense`，再移除相应 profile 覆盖项。
+Linux / Node 24 / DSH 0.2.2-rc.5 与 0.3.0-rc.4 下验证过安装、本地探测、Web 设置保存及远程开关动态注册。测试使用真实 FFmpeg、模拟 Responses 和附件样本，不需要付费凭据。0.3.4 的 51 项测试覆盖模拟传输、提取器样本、b23.tv 200/302 跳转、参数清洗、Fake-IP、阶段化网络错误、显式 CDN 放行和插件临时目录回收，尚未完成真实平台链接与 macOS 的端到端验证。卸载用 `dsh plugin --profile web remove dsh-plugin-media-sense`，再移除相应 profile 覆盖项。
