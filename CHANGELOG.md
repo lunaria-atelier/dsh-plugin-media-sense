@@ -2,6 +2,14 @@
 
 本文件记录 dsh-plugin-media-sense 的版本变更。
 
+## 0.3.5 · 网易云音乐接入与模型切换说明
+
+- 新增 `netease` 平台组：入口 `music.163.com`、`y.music.163.com`、`163cn.tv`，音轨 CDN `*.music.126.net`。支持 `/#/song?id=` 网页链接和 App 分享短链，只保留歌曲 ID，去掉分享者参数。只支持单曲。
+- VIP 试听曲目返回 `preview_only`、`full_duration_seconds` 和说明，时长按试听片段计。版权缺失和歌曲不存在单独报错，不再归为解析失败。
+- yt-dlp 的网易云歌曲接口固定使用 HTTP。元数据代理仅对 `http://music.163.com/api/` 的 GET 请求改走 HTTPS 转发，其他明文请求仍拒绝。
+- Responses 返回 `incomplete` 时说明原因。输出达到 `maxOutput` 上限会提示调高或缩短选段。
+- 保存过 `mediaHosts` 的用户需手动追加网易云的三个入口域名。
+
 ## 0.3.4 · 插件缓存文件治理
 
 - dsh-im 在 `.dsh-im/inbound/` 中保留的原始附件由 dsh-im 自己管理。插件只读这些文件，不删除、不移动，也不把它们纳入自己的缓存清理范围。
