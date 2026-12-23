@@ -361,12 +361,7 @@ export function apply(ctx, config) {
         }
       } while (complete && parts.length < cfg.maxCallsPerTurn)
       const last = parts.at(-1)
-      const { preview_only, full_duration_seconds, notice } = m.meta
-      const result = {
-        ...last,
-        ...status(),
-        ...(preview_only && { preview_only, full_duration_seconds, notice }),
-      }
+      const result = { ...last, ...status() }
       if (parts.length > 1) {
         result.segments = parts.map(({ start, seconds, observations }) => ({
           start,
