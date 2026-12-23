@@ -1355,6 +1355,7 @@ test('NetEase tracks are limited to the netease domain group', () => {
 test('163cn.tv expands to a song page and rejects dead or non-song links', async (t) => {
   const locations = {
     '/ok': 'https://y.music.163.com/m/song?id=123&uct2=secret',
+    '/plain': 'http://music.163.com/song?id=123',
     '/dead': 'https://music.163.com/#404',
     '/list': 'https://y.music.163.com/m/playlist?id=5',
     '/away': 'https://other.test/song?id=1',
@@ -1381,6 +1382,7 @@ test('163cn.tv expands to a song page and rejects dead or non-song links', async
   assert.equal(result.meta.duration_seconds, 200)
   assert.equal(result.meta.preview_only, undefined)
   assert.deepEqual(requested, ['https://163cn.tv/ok'])
+  assert.equal((await open('/plain')).meta.duration_seconds, 200)
   await assert.rejects(open('/dead'), { code: 'UNSUPPORTED' })
   await assert.rejects(open('/list'), { code: 'UNSUPPORTED' })
   await assert.rejects(open('/away'), { code: 'POLICY', stage: 'redirect' })
@@ -1448,6 +1450,7 @@ test('metadata proxy upgrades only the NetEase song API from plaintext to HTTPS'
     assert.match(await send(proxy, 'GET', api), /^HTTP\/1\.1 200[\s\S]*"code":200/)
     for (const [method, target] of [
       ['POST', api],
+      ['GET', 'http://user:pw@music.163.com/api/x'],
       ['GET', 'http://music.163.com/song?id=1'],
       ['GET', 'http://music.163.com:8080/api/x'],
       ['GET', 'http://interface.music.163.com/api/x'],
@@ -1486,4 +1489,34 @@ test('truncated model output names the cause without echoing unsafe reasons', as
   await assert.rejects(run({ reason: 'max_output_tokens' }), /maxOutput 上限（768 tokens/)
   await assert.rejects(run({ reason: 'content_filter' }), /content_filter/)
   await assert.rejects(run({ reason: 'Private Text!' }), (e) => !e.message.includes('Private'))
+})
+
+test('NetEase preview flags need a clear gap and a matching download', async (t) => {
+  const long = join(root, 'twenty.wav')
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=duration=20', long])
+  const bytes = await readFile(long)
+  wire(t, () => ({ body: [bytes] }))
+  const song = (duration, filesize) =>
+    fakeYtDlp(
+      t,
+      'console.log(JSON.stringify({duration:' +
+        duration +
+        ',formats:[{protocol:"http",url:"http://m8.music.126.net/a.mp3",acodec:"mp3",vcodec:"none",abr:128,filesize:' +
+        filesize +
+        '}]}))',
+    )
+  cfg.allowNetwork = true
+  const open = async (id) => {
+    const url = 'https://music.163.com/song?id=' + id
+    turn([{ type: 'text', text: url }])
+    return call('media_probe', { file: url })
+  }
+  await song(30, 384000)
+  assert.equal((await open(1)).preview_only, undefined)
+  await song(256, 48000)
+  const peek = await open(2)
+  assert.equal(peek.preview_only, true)
+  const heard = await call('music_listen', { file: peek.media_id })
+  assert.equal(heard.duration_seconds, 20)
+  assert.equal(heard.preview_only, undefined)
 })
