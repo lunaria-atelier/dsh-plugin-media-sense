@@ -1528,3 +1528,165 @@ test('NetEase preview flags need a clear gap and a matching download', async (t)
   assert.equal(again.full_duration_seconds, undefined)
   assert.equal(again.notice, undefined)
 })
+
+const qqmusic = { allowNetwork: true, proactiveNetwork: false, mediaHosts: 'y.qq.com' }
+const qqPage = 'https://y.qq.com/n/ryqq/songDetail/002TbEFR0okf48'
+const qqSong =
+  'console.log(JSON.stringify({duration:3,title:"Fixture",formats:[' +
+  '{protocol:"https",url:"https://dl.stream.qqmusic.qq.com/C200x.m4a?vkey=secret",vcodec:"none",abr:48},' +
+  '{protocol:"https",url:"https://dl.stream.qqmusic.qq.com/M500x.mp3?vkey=secret",acodec:"mp3",vcodec:"none",abr:128}]}))'
+
+test('QQ Music song links normalize to the ryqq route and drop tracking parameters', async () => {
+  assert.ok(Config({}).mediaHosts.get().split(',').includes('y.qq.com'))
+  for (const raw of [
+    'https://y.qq.com/n/ryqq_v2/songDetail/002TbEFR0okf48?ADTAG=x&songtype=0&redirecttag=secret',
+    'https://y.qq.com/n/ryqq/songDetail/002TbEFR0okf48?ADTAG=x',
+    'http://y.qq.com/n/yqq/song/002TbEFR0okf48.html#stat=secret',
+  ]) {
+    const context = await shared('分享单曲 ' + raw + ' @QQ音乐')
+    const source = networkSource(raw, qqmusic, context)
+    assert.equal(source.platform, 'qqmusic')
+    assert.equal(source.url, qqPage)
+  }
+})
+
+test('QQ Music numbered short hosts are admitted by the y.qq.com entry only', async () => {
+  const open = async (host, mediaHosts = 'y.qq.com') => {
+    const raw = 'http://' + host + '/base/fcgi-bin/u?__=AbC123'
+    const context = await shared('分享 ' + raw + ' @QQ音乐')
+    return networkSource(raw, { ...qqmusic, mediaHosts }, context)
+  }
+  for (const host of ['c.y.qq.com', 'c6.y.qq.com']) {
+    const source = await open(host)
+    assert.equal(source.platform, 'qqmusic')
+    assert.equal(source.url, 'https://' + host + '/base/fcgi-bin/u?__=AbC123')
+    assert.deepEqual(source.extraHosts, [])
+  }
+  for (const host of ['c66.y.qq.com', 'i.y.qq.com', 'c6.y.qq.com.example.org'])
+    await assert.rejects(open(host), { code: 'POLICY' })
+  await assert.rejects(open('c6.y.qq.com', 'music.163.com'), { code: 'POLICY' })
+})
+
+test('QQ Music tracks and metadata tunnels are limited to the qqmusic domain group', async (t) => {
+  const track = (host) => ({
+    url: 'https://' + host + '/a.mp3',
+    protocol: 'https',
+    acodec: 'mp3',
+    vcodec: 'none',
+  })
+  const count = (host) => tracks({ formats: [track(host)] }, 'qqmusic', true).length
+  assert.equal(count('dl.stream.qqmusic.qq.com'), 1)
+  for (const host of ['evilqqmusic.qq.com', 'qqmusic.qq.com.example.org', 'stream.qq.com'])
+    assert.equal(count(host), 0)
+
+  const { withProxy } = await import('../lib/network.js')
+  const { once } = await import('node:events')
+  const { connect } = await import('node:net')
+  const lookups = []
+  t.mock.method(dns, 'resolve4', async (name) => {
+    lookups.push(name)
+    return ['127.0.0.1']
+  })
+  await withProxy('qqmusic', AbortSignal.timeout(5000), async (url) => {
+    for (const dest of ['www.qq.com:443', 'evily.qq.com:443', 'y.qq.com:443', 'u.y.qq.com:443']) {
+      const client = connect(Number(new URL(url).port), '127.0.0.1')
+      const closed = once(client, 'close', { signal: AbortSignal.timeout(2500) })
+      client.write('CONNECT ' + dest + ' HTTP/1.1\r\nHost: ' + dest + '\r\n\r\n')
+      await closed
+    }
+  })
+  assert.deepEqual(lookups, ['y.qq.com', 'u.y.qq.com'])
+})
+
+test('QQ Music short links expand to a song page and reject dead or non-song links', async (t) => {
+  const locations = {
+    '/app': 'https://i.y.qq.com/v8/playsong.html?ADTAG=cbshare&appshare=iphone&media_mid=004HteaE0NJIeI&songid=&songmid=002TbEFR0okf48&type=0',
+    '/app-plain': 'http://i.y.qq.com/v8/playsong.html?songmid=002TbEFR0okf48',
+    '/no-mid': 'https://i.y.qq.com/v8/playsong.html?songid=1',
+    '/ok': 'https://y.qq.com/n/ryqq_v2/songDetail/002TbEFR0okf48?ADTAG=x&songtype=0',
+    '/plain': 'http://y.qq.com/n/ryqq_v2/songDetail/002TbEFR0okf48',
+    '/list': 'https://y.qq.com/n/ryqq_v2/playlist/123',
+    '/other': 'https://i.y.qq.com/n2/m/share/details/taoge.html?id=1',
+    '/away': 'https://other.test/n/ryqq/songDetail/002TbEFR0okf48',
+  }
+  const requested = []
+  wire(t, (u) => {
+    requested.push(u.href)
+    const location = locations[u.pathname]
+    if (location) return { status: 302, headers: { location } }
+    return { status: u.pathname === '/gone' ? 404 : 200 }
+  })
+  await fakeYtDlp(t, 'if(process.argv.at(-1)!=="' + qqPage + '")process.exit(1)\n' + qqSong)
+  const open = async (url) =>
+    inspect(networkSource(url, qqmusic, await shared(url)), root, AbortSignal.timeout(5000))
+  const short = (path) => open('https://c6.y.qq.com' + path)
+  const result = await short('/ok')
+  assert.equal(result.meta.duration_seconds, 3)
+  assert.equal(result.meta.has_audio, true)
+  assert.equal(result.meta.has_video, false)
+  assert.equal(result.meta.preview_only, undefined)
+  assert.deepEqual(requested, ['https://c6.y.qq.com/ok'])
+  assert.equal((await short('/plain')).meta.duration_seconds, 3)
+  requested.length = 0
+  assert.equal((await short('/app')).meta.duration_seconds, 3)
+  assert.deepEqual(requested, ['https://c6.y.qq.com/app'])
+  assert.equal((await short('/app-plain')).meta.duration_seconds, 3)
+  await assert.rejects(short('/no-mid'), { code: 'UNSUPPORTED' })
+  await assert.rejects(short('/list'), { code: 'UNSUPPORTED' })
+  await assert.rejects(short('/other'), { code: 'UNSUPPORTED' })
+  await assert.rejects(short('/away'), { code: 'POLICY', stage: 'redirect' })
+  await assert.rejects(short('/gone'), { code: 'HTTP', stage: 'redirect' })
+  requested.length = 0
+  await assert.rejects(open('https://y.qq.com/n/ryqq/playlist/123'), { code: 'UNSUPPORTED' })
+  assert.deepEqual(requested, [])
+})
+
+test('QQ Music share short link probes, listens and resumes with one download', async (t) => {
+  const url = 'https://c6.y.qq.com/base/fcgi-bin/u?__=AbC123'
+  const bytes = await readFile(join(root, 'demo.wav'))
+  const requested = []
+  wire(t, (u) => {
+    requested.push(u.hostname + u.pathname)
+    if (u.hostname === 'c6.y.qq.com')
+      return {
+        status: 302,
+        headers: {
+          location:
+            'https://i.y.qq.com/v8/playsong.html?ADTAG=cbshare&appshare=iphone&media_mid=004HteaE0NJIeI&songid=&songmid=002TbEFR0okf48&type=0',
+        },
+      }
+    return { body: [bytes] }
+  })
+  await fakeYtDlp(t, qqSong)
+  cfg.allowNetwork = true
+  turn([{ type: 'text', text: '分享单曲 ' + url + ' @QQ音乐' }])
+  const peek = await call('media_probe', { file: url })
+  assert.equal(peek.title, 'Fixture')
+  const first = await call('music_listen', { file: peek.media_id, seconds: 1 })
+  assert.equal(first.next_start, 1)
+  const rest = await call('music_listen', { file: peek.media_id, resume: true })
+  assert.equal(rest.completed, true)
+  assert.deepEqual(requested, ['c6.y.qq.com/base/fcgi-bin/u', 'dl.stream.qqmusic.qq.com/M500x.mp3'])
+})
+
+test('QQ Music songs without an anonymous link are not reported as network failures', async (t) => {
+  await fakeYtDlp(
+    t,
+    'console.error("ERROR: [qqmusic] 000EGaCJ3hvnTf: This video is only available for registered users. Use --cookies-from-browser or --cookies for the authentication.");process.exit(1)',
+  )
+  await assert.rejects(
+    inspect(
+      { platform: 'qqmusic', url: 'https://y.qq.com/n/ryqq/songDetail/000EGaCJ3hvnTf' },
+      root,
+      AbortSignal.timeout(5000),
+    ),
+    (error) => {
+      assert.equal(error.code, 'LOGIN_REQUIRED')
+      assert.equal(error.stage, 'metadata')
+      assert.match(error.message, /绿钻 VIP/)
+      assert.match(error.message, /不是网络故障/)
+      assert.doesNotMatch(error.message, /cookies|yt-dlp 解析失败/)
+      return true
+    },
+  )
+})
