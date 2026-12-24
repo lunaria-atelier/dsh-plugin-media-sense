@@ -2,6 +2,14 @@
 
 本文件记录 dsh-plugin-media-sense 的版本变更。
 
+## 0.3.6 · QQ 音乐接入
+
+- 新增 `qqmusic` 平台组：入口 `y.qq.com`，元数据与音轨域名 `y.qq.com`、`qqmusic.qq.com`。App 分享短链（`c.y.qq.com`、`c6.y.qq.com` 这类 `c` 加至多一位数字的宿主）随 `y.qq.com` 一起放行，不需要逐个添加。
+- `ryqq_v2` 网页链接和经典 `/n/yqq/song/<mid>.html` 链接归一化为 yt-dlp 可识别的 `ryqq` 地址，并丢弃跟踪参数。只支持单曲。
+- 手机 App 分享短链先跳到 `i.y.qq.com/v8/playsong.html`，直接从中读取 `songmid`，不再继续跟随后续跳转。
+- 取不到匿名播放链接时单独报错，不再归为解析失败。VIP 曲目未登录时没有试听片段；不存在的歌曲 ID 也会得到同样的提示。
+- 保存过 `mediaHosts` 的用户需手动追加 `y.qq.com`。
+
 ## 0.3.5 · 网易云音乐接入与模型切换说明
 
 - 新增 `netease` 平台组：入口 `music.163.com`、`y.music.163.com`、`163cn.tv`，音轨 CDN `*.music.126.net`。支持 `/#/song?id=` 网页链接和 App 分享短链，只保留歌曲 ID，去掉分享者参数。只支持单曲。

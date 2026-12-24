@@ -1,4 +1,4 @@
-# dsh-plugin-media-sense · 0.3.5
+# dsh-plugin-media-sense · 0.3.6
 
 DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg 选片，按需把选段发往支持 OpenAI Responses 媒体输入的端点。远程分析、本轮附件和自主读片分别授权，安装时均关闭。
 
@@ -34,10 +34,11 @@ DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg �
 
 ### 网络边界
 
-- 入口白名单按域名精确匹配，默认包括 B 站、b23.tv、YouTube、youtu.be、SoundCloud 和网易云音乐的常用域名。保存过 `mediaHosts` 的旧配置不会自动追加新域名，使用网易云请补上 `music.163.com,y.music.163.com,163cn.tv`。其他 HTTP(S) 文件直链要添加源站和可能的重定向域名。普通用户回合只接受本轮消息实际包含的完整链接。自动获取有单独开关和域名限制。
+- 入口白名单按域名精确匹配，默认包括 B 站、b23.tv、YouTube、youtu.be、SoundCloud、网易云音乐和 QQ 音乐的常用域名。保存过 `mediaHosts` 的旧配置不会自动追加新域名，使用网易云请补上 `music.163.com,y.music.163.com,163cn.tv`，使用 QQ 音乐请补上 `y.qq.com`。QQ 音乐的分享短链宿主（`c6.y.qq.com` 等）随 `y.qq.com` 一起放行，是精确匹配的唯一例外。其他 HTTP(S) 文件直链要添加源站和可能的重定向域名。普通用户回合只接受本轮消息实际包含的完整链接。自动获取有单独开关和域名限制。
 - 平台链接使用 yt-dlp 提取公开元信息，媒体传输由插件控制。media_probe 对平台只解析元信息，对直链需要下载后探测。听歌优先取独立音轨，看视频优先使用带音轨的文件或在本地合并分离音视频。下载所选完整文件或轨道后再截取片段，选段时长不等于下载量。最多同时执行两个网络任务。
 - 限默认端口、公网 IPv4、最多五次直链重定向。直链逐跳检查并绑定已核验的地址，HTTPS 不降级。平台提取通过回环 CONNECT 代理限制 HTTPS 目的域和地址，允许平台配套的 API 和 CDN 域名，也允许用户在 `mediaHosts` 中显式添加的额外域名。已通过平台域名校验的媒体轨道在下载阶段若返回 3xx 跳转至动态第三方边缘/PCDN 节点，允许继续访问公网 HTTPS CDN 目标（仍强制 HTTPS、默认端口、公网 IPv4 DNS pinning 与防内网/Fake-IP，入口链接、短链跳转、元数据代理、轨道起点及普通直链仍严格校验域名白名单）；备选镜像轨道回退时共享同一次调用的累计下载字节配额。仅下载直接可读的 HTTP(S) 轨道，不加载个人 yt-dlp 配置、插件或浏览器 Cookie。直播、合集、DRM、仅提供分片清单、需要登录或地区受限的内容可能不可用。不要分享含私人凭据的链接，工具参数会进入会话。
 - 网易云只支持单曲链接（含 `163cn.tv` 分享短链），不登录、不读 Cookie。VIP 曲目通常只能取得试听片段，结果带 `preview_only`，时间轴从片段开头计。版权缺失的曲目会报无可播放链接。yt-dlp 的歌曲接口写死为 HTTP，元数据代理只把发往 `music.163.com/api/` 的 GET 改走 HTTPS。音轨仍按平台返回的地址下载，目前是 HTTP。
+- QQ 音乐只支持单曲链接（含 App 分享短链、`ryqq_v2` 和经典 `/n/yqq/song/` 网页链接），不登录、不读 Cookie。需要登录或绿钻 VIP 的曲目没有试听片段，会直接报无匿名播放链接；版权或地区限制、无效的歌曲 ID 也报同样的提示。
 - 若代理 DNS 返回 198.18.0.0/15 等保留地址，插件会拒绝访问。请为相关域名提供真实公网 DNS 解析。访问本地 Magpie 的配置与媒体下载权限相互独立。
 
 ## 0.2.2 兼容性说明
@@ -73,7 +74,7 @@ DSH 视听感知插件。主模型调用四个工具，在宿主机用 FFmpeg �
 ```sh
 # macOS 如未安装 FFmpeg
 brew install ffmpeg
-dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.3.5.tgz"
+dsh plugin --profile web add "$HOME/Downloads/dsh-plugin-media-sense-0.3.6.tgz"
 # 或
 dsh plugin --profile web add github:lunaria-atelier/dsh-plugin-media-sense
 ```
