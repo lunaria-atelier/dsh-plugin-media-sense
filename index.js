@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { defaultHosts } from './lib/network.js'
 import { mediaStore, merge, progress } from './lib/session.js'
 import { contextOf } from './lib/source.js'
-import { route } from './lib/route.js'
+import { resolveKey, route } from './lib/route.js'
 import { meter } from './lib/budget.js'
 import { command } from './lib/command.js'
 import { analyze } from './lib/astra.js'
@@ -245,7 +245,11 @@ export function apply(ctx, config) {
         }
       }
       check()
-      const remote = route(cfg, tool)
+      const target = route(cfg, tool)
+      const auth = await resolveKey(ctx.get?.('credentials'), target.keyName)
+      check()
+      m.signal.throwIfAborted()
+      const remote = { ...target, ...auth }
       if (state.turn !== turn) {
         state.turn = turn
         state.count = 0
