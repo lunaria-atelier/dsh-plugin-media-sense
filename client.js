@@ -29,6 +29,32 @@ window.__ModuleLoader__.load({
       inherit: ['跟随默认模型', 'Use default'],
       required: ['请输入网关模型 ID', 'Gateway model ID required'],
       credentials: ['服务环境变量', 'Host environment'],
+      credStore: ['DSH 凭据服务', 'DSH credentials'],
+      credChecking: ['正在读取凭据状态…', 'Checking credential status…'],
+      credNone: ['未配置', 'Not configured'],
+      credFile: ['已保存（本地凭据库）', 'Saved (credential store)'],
+      credEnv: ['已配置（启动环境变量）', 'Configured (launch env)'],
+      credDotenv: ['已配置（.env）', 'Configured (.env)'],
+      credOther: ['已配置', 'Configured'],
+      keyPlaceholder: ['输入新密钥（只写，不会写入配置文件）', 'Paste new API key (write-only)'],
+      keyReplace: ['输入新密钥覆盖当前托管值', 'Enter a new key to replace stored value'],
+      keySave: ['保存密钥', 'Save key'],
+      keyUnset: ['移除托管值', 'Remove stored key'],
+      keySaved: ['密钥已写入凭据库，下一次独立调用即生效。', 'Key stored. Active on the next call.'],
+      keyRemoved: ['已移除托管密钥。', 'Stored key removed.'],
+      keyBadChars: [
+        '请只填写原始密钥（勿含空白、换行或 Bearer 前缀）。',
+        'Enter the raw key only (no spaces or Bearer prefix).',
+      ],
+      keyFailed: [
+        '凭据操作失败，请检查宿主凭据服务与文件权限。',
+        'Credential update failed. Check host credential storage.',
+      ],
+      credHint: [
+        '保存密钥立即生效，无需重启；切换提供商或模型后仍需点击底部保存。',
+        'Key changes apply immediately without restart; still click Save below for provider/model edits.',
+      ],
+      hostEnvExtra: ['其余服务环境变量', 'Additional host environment'],
       access: ['媒体访问', 'Media access'],
       mediaRoot: ['本地媒体目录（绝对路径）', 'Media folder (absolute path)'],
       allowRemote: ['允许发送选段到所选端点', 'Send clips to the selected endpoint'],
@@ -104,11 +130,30 @@ window.__ModuleLoader__.load({
       openai: 'MEDIA_SENSE_OPENAI_KEY',
       legacy: 'MEDIA_SENSE_API_KEY · MEDIA_SENSE_ENDPOINT · MEDIA_SENSE_MODEL',
     }
+    const refByProvider = {
+      openrouter: 'MEDIA_SENSE_OPENROUTER_KEY',
+      magpie: 'MEDIA_SENSE_MAGPIE_KEY',
+      openai: 'MEDIA_SENSE_OPENAI_KEY',
+      legacy: 'MEDIA_SENSE_API_KEY',
+    }
+    const allRefs = Object.values(refByProvider)
+    const extraEnv = {
+      magpie: 'MEDIA_SENSE_MAGPIE_ENDPOINT',
+      legacy: 'MEDIA_SENSE_ENDPOINT · MEDIA_SENSE_MODEL',
+    }
+    const legalKey = /^[\x21-\x7E]+$/
     const styles = `
  .media-sense{max-width:820px;margin:auto;padding:14px 16px 30px;font-size:14px;line-height:1.5;color:inherit;overflow-wrap:anywhere}
  .media-sense section{border-bottom:1px solid color-mix(in srgb,currentColor 14%,transparent);padding:16px 0;display:grid;gap:12px}
  .media-sense h3{margin:0;font-size:15px;font-weight:600}
  .media-sense .ms-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(182px,100%),1fr));gap:12px}
+ .media-sense .ms-cred{display:grid;gap:8px;padding:10px 12px;border:1px solid color-mix(in srgb,currentColor 14%,transparent);border-radius:8px}
+ .media-sense .ms-cred-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px}
+ .media-sense .ms-cred-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+ .media-sense .ms-cred-row input{flex:1 1 200px}
+ .media-sense .ms-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:color-mix(in srgb,currentColor 35%,transparent)}
+ .media-sense .ms-dot.on{background:#168277}
+ .media-sense .ms-dot.off{background:#c2410c}
  .media-sense label{min-width:0;display:grid;gap:5px;font-size:13px}
  .media-sense .ms-switch,.media-sense footer{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
  .media-sense :is(input:not([type=checkbox]),select,button){min-width:0;border:1px solid color-mix(in srgb,currentColor 22%,transparent);background:transparent;color:inherit;border-radius:8px;padding:8px 10px;font:inherit}
@@ -127,10 +172,66 @@ window.__ModuleLoader__.load({
       const form = ctx.configForms.get('media-sense')
       const subscribe = (fn) => form.subscribe(fn),
         snapshot = () => form.getSnapshot()
+      let credState = { available: false, views: {} }
+      let remoteApi = null
+      let seq = 0
+      const credListeners = new Set()
+      const notifyCreds = () => {
+        for (const fn of credListeners) fn()
+      }
+      const subscribeCreds = (fn) => {
+        credListeners.add(fn)
+        return () => credListeners.delete(fn)
+      }
+      const credSnapshot = () => credState
+      const refreshCreds = async () => {
+        const currentApi = remoteApi
+        if (!currentApi?.credentials?.describe) return
+        const ticket = ++seq
+        try {
+          const res = await currentApi.credentials.describe(allRefs)
+          if (remoteApi !== currentApi || ticket !== seq) return
+          if (res?.ok === true) {
+            credState = { available: true, views: res.value || {} }
+          } else if (res?.error?.code === 'gateway/internal') {
+            credState = { available: false, views: {} }
+          }
+          notifyCreds()
+        } catch {
+          if (remoteApi !== currentApi || ticket !== seq) return
+          notifyCreds()
+        }
+      }
+      ctx.inject?.(['remote', 'remote.credentials'], (child) => {
+        child.effect(() => {
+          remoteApi = child.remote
+          credState = { available: true, views: {} }
+          notifyCreds()
+          void refreshCreds()
+          const offUpdate = child.remote.$on?.('credentials/reference-updated', (ref) => {
+            if (allRefs.includes(ref)) void refreshCreds()
+          })
+          const offReset = child.on?.('connection/reset', () => {
+            void refreshCreds()
+          })
+          return () => {
+            remoteApi = null
+            seq++
+            offUpdate?.()
+            offReset?.()
+            credState = { available: false, views: {} }
+            notifyCreds()
+          }
+        }, 'media-sense credentials')
+      })
       function Page() {
         const live = useSyncExternalStore(subscribe, snapshot)
+        const cred = useSyncExternalStore(subscribeCreds, credSnapshot)
         const [draft, setDraft] = useState(null),
           [status, setStatus] = useState('')
+        const [keyDraft, setKeyDraft] = useState({ ref: '', text: '' }),
+          [keyBusy, setKeyBusy] = useState(false),
+          [keyMsg, setKeyMsg] = useState(null)
         if (live.status !== 'ready' || !live.value) return h('div', null, t('offline'))
         const base = draft?.base ?? live,
           data = { ...base.value, ...draft?.patch }
@@ -211,6 +312,131 @@ window.__ModuleLoader__.load({
           openrouter: 'openai/gpt-6.3-astra',
           legacy: 'MEDIA_SENSE_MODEL',
         }[data.provider]
+        const activeRef = refByProvider[data.provider] || refByProvider.openrouter
+        const rawKey = keyDraft.ref === activeRef ? keyDraft.text : ''
+        const trimmedKey = rawKey.trim()
+        const keyBad = trimmedKey.length > 0 && !legalKey.test(trimmedKey)
+        const view = cred.views[activeRef]
+        const sourceLabel = !view
+          ? t('credChecking')
+          : !view.configured
+            ? t('credNone')
+            : view.source === 'file'
+              ? t('credFile')
+              : view.source === 'env'
+                ? t('credEnv')
+                : view.source === 'project-env' || view.source === 'user-env'
+                  ? t('credDotenv')
+                  : t('credOther')
+        const saveKey = async () => {
+          const targetRef = activeRef
+          const val = trimmedKey
+          if (!val || !legalKey.test(val) || !remoteApi?.credentials?.set) return
+          setKeyBusy(true)
+          setKeyMsg(null)
+          try {
+            const res = await remoteApi.credentials.set(targetRef, val)
+            if (res?.ok === true) {
+              setKeyDraft((prev) => (prev.ref === targetRef ? { ref: '', text: '' } : prev))
+              await refreshCreds()
+              setKeyMsg(t('keySaved'))
+            } else {
+              setKeyMsg(t('keyFailed'))
+            }
+          } catch {
+            setKeyMsg(t('keyFailed'))
+          } finally {
+            setKeyBusy(false)
+          }
+        }
+        const unsetKey = async () => {
+          const targetRef = activeRef
+          if (!remoteApi?.credentials?.unset) return
+          setKeyBusy(true)
+          setKeyMsg(null)
+          try {
+            const res = await remoteApi.credentials.unset(targetRef)
+            if (res?.ok === true) {
+              await refreshCreds()
+              setKeyMsg(t('keyRemoved'))
+            } else {
+              setKeyMsg(t('keyFailed'))
+            }
+          } catch {
+            setKeyMsg(t('keyFailed'))
+          } finally {
+            setKeyBusy(false)
+          }
+        }
+        const credPanel = !cred.available
+          ? h('small', null, t('credentials'), ' · ', h('code', null, keys[data.provider]))
+          : h(
+              'div',
+              { className: 'ms-cred' },
+              h(
+                'div',
+                { className: 'ms-cred-head' },
+                h('span', {
+                  className: 'ms-dot' + (view ? (view.configured ? ' on' : ' off') : ''),
+                  'aria-hidden': true,
+                }),
+                t('credStore'),
+                ' · ',
+                h('code', null, activeRef),
+                ' · ',
+                sourceLabel,
+              ),
+              view?.writable !== false &&
+                h(
+                  'div',
+                  { className: 'ms-cred-row' },
+                  h('input', {
+                    type: 'password',
+                    autoComplete: 'new-password',
+                    spellCheck: false,
+                    'aria-label': activeRef,
+                    value: rawKey,
+                    placeholder:
+                      view?.source === 'file'
+                        ? view.masked
+                          ? view.masked + ' · ' + t('keyReplace')
+                          : t('keyReplace')
+                        : t('keyPlaceholder'),
+                    disabled: keyBusy,
+                    onChange: (e) => {
+                      setKeyMsg(null)
+                      setKeyDraft({ ref: activeRef, text: e.target.value })
+                    },
+                  }),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      disabled: keyBusy || !trimmedKey || keyBad,
+                      onClick: saveKey,
+                    },
+                    t('keySave'),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      disabled: keyBusy || view?.source !== 'file',
+                      onClick: unsetKey,
+                    },
+                    t('keyUnset'),
+                  ),
+                ),
+              keyBad
+                ? h('small', { role: 'status' }, t('keyBadChars'))
+                : keyMsg
+                  ? h('small', { role: 'status' }, keyMsg)
+                  : null,
+              h('small', null, t('credHint')),
+              extraEnv[data.provider]
+                ? h('small', null, t('hostEnvExtra'), ' · ', h('code', null, extraEnv[data.provider]))
+                : null,
+            )
         return h(
           'div',
           { className: 'media-sense' },
@@ -246,7 +472,7 @@ window.__ModuleLoader__.load({
               ),
               field('defaultModel', hint),
             ),
-            h('small', null, t('credentials'), ' · ', h('code', null, keys[data.provider])),
+            credPanel,
             grid(...['musicModel', 'audioModel', 'videoModel'].map((k) => field(k, t('inherit')))),
           ),
           section(

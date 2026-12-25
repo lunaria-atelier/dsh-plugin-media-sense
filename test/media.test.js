@@ -248,7 +248,7 @@ test('repeat reads share a cumulative frame budget', async () => {
   assert.equal(typeof sent[1].input.at(-1).output, 'string')
 })
 
-import { route } from '../lib/route.js'
+import { resolveKey, route } from '../lib/route.js'
 import { daily, meter } from '../lib/budget.js'
 import { command } from '../lib/command.js'
 import { readFile, mkdir, copyFile } from 'node:fs/promises'
@@ -261,7 +261,7 @@ function turn(content, rpcId = 'web-123', kind = 'user') {
     },
   }
 }
-test('provider keys stay separate, model override is per modality and HTTP LAN is opt-in', () => {
+test('provider keys stay separate, model override is per modality and HTTP LAN is opt-in', async () => {
   const c = {
     provider: 'openrouter',
     musicModel: 'music',
@@ -277,14 +277,21 @@ test('provider keys stay separate, model override is per modality and HTTP LAN i
   }
   assert.equal(route(c, 'music_listen', env).model, 'music')
   assert.equal(route(c, 'audio_listen', env).model, 'openai/gpt-6.3-astra')
-  assert.equal(route(c, 'video_watch', env).key, 'or')
-  assert.throws(() => route(c, 'audio_listen', { MEDIA_SENSE_API_KEY: 'legacy' }), /OPENROUTER_KEY/)
+  const orTarget = route(c, 'video_watch', env)
+  assert.equal(orTarget.keyName, 'MEDIA_SENSE_OPENROUTER_KEY')
+  assert.equal((await resolveKey(undefined, orTarget.keyName, env)).key, 'or')
+  await assert.rejects(
+    resolveKey(undefined, route(c, 'audio_listen', env).keyName, { MEDIA_SENSE_API_KEY: 'legacy' }),
+    /OPENROUTER_KEY/,
+  )
   c.provider = 'magpie'
   c.defaultModel = 'group/media'
   assert.throws(() => route(c, 'video_watch', env), /HTTP/)
   env.MEDIA_SENSE_ALLOW_LAN_HTTP = '1'
-  assert.equal(route(c, 'video_watch', env).key, 'mg')
-  assert.equal(route(c, 'video_watch', env).model, 'group/media')
+  const mgTarget = route(c, 'video_watch', env)
+  assert.equal(mgTarget.keyName, 'MEDIA_SENSE_MAGPIE_KEY')
+  assert.equal((await resolveKey(undefined, mgTarget.keyName, env)).key, 'mg')
+  assert.equal(mgTarget.model, 'group/media')
   env.MEDIA_SENSE_MAGPIE_ENDPOINT = 'http://example.org/v1/responses'
   assert.throws(() => route(c, 'video_watch', env))
 })

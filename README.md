@@ -83,16 +83,18 @@ dsh plugin --profile web add github:lunaria-atelier/dsh-plugin-media-sense
 
 ## 选一条连接
 
-在服务环境设置对应凭据，页面选提供商，填写模型 ID。密钥不会写入插件表单或发送给主模型。切换提供商时会清空页面上的模型覆盖项，保存前可放弃修改。服务环境变化需重启 DSH。
+在 **设置 → 视听感知** 中选择提供商并填写模型 ID。在 DSH 0.2.2-rc.5 及以上宿主中，API 密钥可直接通过设置页写入 DSH 原生凭据服务（`$DSH_HOME/.credentials.yaml`），**保存后下一次独立调用即生效，无需重启**。密钥采用只写方式，不会写入插件配置、发送给主模型或回显在日志与报错中。切换提供商时会清空页面上的模型覆盖项及未保存的密钥草稿。
 
-| 提供商 | 服务环境变量 | 默认模型及端点 |
+凭据按引用名解析，优先级为：**凭据库托管值（`file`） > 启动环境（`env`） > 项目 `.env`（`project-env`） > 用户 `.env`（`user-env`）**。移除托管值后会回退到环境层；托管值无效时返回 HTTP 401/403 并注明凭据来源，不会静默切换到另一把密钥。未挂载凭据服务的宿主继续读取进程环境变量。
+
+| 提供商 | 凭据引用名（环境变量名） | 默认模型及端点 |
 | --- | --- | --- |
 | OpenRouter | `MEDIA_SENSE_OPENROUTER_KEY` | `openai/gpt-6.3-astra`，https://openrouter.ai/api/v1/responses |
-| Magpie | `MEDIA_SENSE_MAGPIE_KEY` 和 `MEDIA_SENSE_MAGPIE_ENDPOINT` | 填网关实际暴露的模型或分组 ID，环境变量为完整 Responses URL |
+| Magpie | `MEDIA_SENSE_MAGPIE_KEY`（另需环境 `MEDIA_SENSE_MAGPIE_ENDPOINT`） | 填网关实际暴露的模型或分组 ID，环境变量为完整 Responses URL |
 | OpenAI | `MEDIA_SENSE_OPENAI_KEY` | `gpt-6.3-astra`，https://api.openai.com/v1/responses |
-| 沿用 0.1 | `MEDIA_SENSE_API_KEY`，可选 `MEDIA_SENSE_ENDPOINT`、`MEDIA_SENSE_MODEL` | 沿用旧配置，未指定时为 OpenAI 官方端点和模型 |
+| 沿用 0.1 | `MEDIA_SENSE_API_KEY`（可选环境 `MEDIA_SENSE_ENDPOINT`、`MEDIA_SENSE_MODEL`） | 沿用旧配置，未指定时为 OpenAI 官方端点和模型 |
 
-未指定 provider 时，若启动环境有旧版 MEDIA_SENSE_API_KEY，将选择 legacy，否则默认 openrouter。每类媒体优先用自己的模型 ID，留空再用默认模型。只发给选定端点，不做自动重试、换站或订阅渠道判断。网关内部的分组、账号轮转和后备路由由网关控制。如只打算使用 OpenRouter，在 Magpie 中给媒体单建只含 OpenRouter 的路由并检查后备配置。
+未指定 provider 时，若启动环境有旧版 `MEDIA_SENSE_API_KEY`，将选择 `legacy`，否则默认 `openrouter`。**将旧版密钥迁入凭据库并删除启动环境变量前，请先在设置页显式保存 `provider: legacy`。** `MEDIA_SENSE_MAGPIE_ENDPOINT`、`MEDIA_SENSE_ALLOW_LAN_HTTP`、`MEDIA_SENSE_ENDPOINT`、`MEDIA_SENSE_MODEL` 等非密钥配置仍从宿主进程环境读取，修改后需重启；凭据服务的环境层也是启动快照，只有托管值支持无重启轮换。解析粒度为单次工具调用（同一调用内的 `complete` 分段与 `adaptive` 多轮回传沿用同一把密钥）。每类媒体优先用自己的模型 ID，留空再用默认模型。只发给选定端点，不做自动重试、换站或订阅渠道判断。网关内部的分组、账号轮转和后备路由由网关控制。如只打算使用 OpenRouter，在 Magpie 中给媒体单建只含 OpenRouter 的路由并检查后备配置。
 
 ### 换用其他模型
 
@@ -116,6 +118,7 @@ MEDIA_SENSE_MAGPIE_KEY=<专用网关密钥>
 
 | 命令 | 检查内容 |
 | --- | --- |
+| `/media credentials` | 当前提供商凭据引用名、配置状态、来源（`file`/`env`/`project-env`/`user-env`/`none`）和可写状态，不输出密钥或预览 |
 | `/media test audio` | 语音模型，440 Hz 单音 |
 | `/media test mixed` | 视频模型，蓝色画面与单音 |
 | `/media test adaptive` | 视频模型，需额外开启自主读片，测试客户端多轮回传 |
