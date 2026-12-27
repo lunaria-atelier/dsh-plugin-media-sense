@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-media-sense",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "description": "在本地选取音视频片段，按需交给 Astra 理解音乐、语音与画面。",
   "type": "module",
   "main": "./index.js",
@@ -22,7 +22,8 @@
       "inject": [
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-plugin-manager"
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-api-remotes"
       ]
     }
   },

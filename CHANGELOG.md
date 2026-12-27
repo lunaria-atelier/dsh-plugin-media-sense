@@ -2,6 +2,15 @@
 
 本文件记录 dsh-plugin-media-sense 的版本变更。
 
+## 0.3.7 · 原生凭据服务与无重启轮换
+
+- 接入 DSH 原生 `ctx.credentials` 服务，继续沿用 `MEDIA_SENSE_OPENROUTER_KEY`、`MEDIA_SENSE_MAGPIE_KEY`、`MEDIA_SENSE_OPENAI_KEY` 和 `MEDIA_SENSE_API_KEY` 四个引用名，保留插件端点校验、按工具选模和 Responses 媒体链路。
+- 每次独立调用按需解析凭据（在调用计次与账本预占之前），托管值支持无重启轮换；移除托管值后自动回退到环境层，未挂载凭据服务时继续读取进程环境。
+- **设置 → 视听感知** 页面接入 `remote.credentials`，提供只写密钥保存、移除托管值及状态/来源展示；不可用时退回原有环境变量提示。切换提供商时会丢弃未保存的密钥草稿。
+- 新增 `/media credentials` 子命令，仅输出引用名、`configured`、`source` 与 `writable`，不输出脱敏预览或密钥。
+- Responses 返回 HTTP 401/403 时在报错中注明非敏感凭据来源（如 `file`、`env`），不做自动重试或换钥。
+- 迁移提示：旧版未显式保存 `provider` 时依赖启动环境中的 `MEDIA_SENSE_API_KEY` 推断 `legacy`；移除该启动环境变量前请先显式保存 `provider: legacy`。端点、模型和内网 HTTP 授权等非密钥环境变量仍需重启宿主。
+
 ## 0.3.6 · QQ 音乐接入
 
 - 新增 `qqmusic` 平台组：入口 `y.qq.com`，元数据与音轨域名 `y.qq.com`、`qqmusic.qq.com`。App 分享短链（`c.y.qq.com`、`c6.y.qq.com` 这类 `c` 加至多一位数字的宿主）随 `y.qq.com` 一起放行，不需要逐个添加。

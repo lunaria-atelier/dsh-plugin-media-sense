@@ -57,9 +57,16 @@ async function run(ctx, model) {
   const legacy = typeof ctx.tools.resolve === 'function'
   const autonomous = process.env.TEST_PROBE === 'true' ? ['media_probe'] : []
   const received = []
+  const authHeaders = []
   const server = createServer(async (req, res) => {
     let body = ''
     for await (const chunk of req) body += chunk
+    authHeaders.push(req.headers.authorization)
+    if (req.headers.authorization === 'Bearer revoked-test-key') {
+      res.writeHead(401, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: { message: 'revoked' } }))
+      return
+    }
     received.push(body.includes('input_audio'))
     res.setHeader('Content-Type', 'application/json')
     res.end(
@@ -133,6 +140,61 @@ async function run(ctx, model) {
         )
       }
       console.log('PASS ' + label + ' tools=' + names.length + ' uploads=' + received.length)
+    }
+    const credentials = ctx.get?.('credentials')
+    if (credentials) {
+      const { agent } = await ctx.agents.create({
+        sessionId: 'test-cred-' + randomUUID(),
+        agentOptions: { provider: 'media-test', model: 'offline' },
+        meta: { cwd, agentPreset: 'normal' },
+      })
+      const exec = { agent, signal: new AbortController().signal }
+      const cmd = ctx.commands.find(agent, 'media')
+      const desc = () => cmd.handler({ ...exec, rawInput: 'credentials' })
+      const initial = await desc()
+      assert.equal(initial.kind, 'success')
+      assert.match(initial.text, /MEDIA_SENSE_MAGPIE_KEY/)
+      assert.match(initial.text, /source=env/)
+      assert.ok(authHeaders.includes('Bearer local-test'), 'initial env key used')
+
+      await credentials.set('MEDIA_SENSE_MAGPIE_KEY', 'rotated-test-key')
+      const managed = await desc()
+      assert.equal(managed.kind, 'success')
+      assert.match(managed.text, /source=file/)
+      assert.doesNotMatch(managed.text, /rotated/)
+      authHeaders.length = 0
+      received.length = 0
+      model.file = 'tone.wav'
+      model.script = ['audio_listen']
+      agent.send(
+        createUserMessage({
+          source: { kind: 'user' },
+          content: [{ type: 'text', text: 'Listen rotated' }],
+        }),
+        'next-turn',
+        true,
+      )
+      await agent.whenIdle()
+      assert.deepEqual(authHeaders, ['Bearer rotated-test-key'])
+      assert.deepEqual(received, [true])
+
+      await credentials.set('MEDIA_SENSE_MAGPIE_KEY', 'revoked-test-key')
+      authHeaders.length = 0
+      const rejected = await cmd.handler({ ...exec, rawInput: 'test audio' })
+      assert.equal(rejected.kind, 'error')
+      assert.match(rejected.text, /401.*凭据来源：file/)
+      assert.doesNotMatch(rejected.text, /revoked-test-key/)
+      assert.deepEqual(authHeaders, ['Bearer revoked-test-key'])
+
+      await credentials.unset('MEDIA_SENSE_MAGPIE_KEY')
+      const fallback = await desc()
+      assert.equal(fallback.kind, 'success')
+      assert.match(fallback.text, /source=env/)
+      authHeaders.length = 0
+      const restored = await cmd.handler({ ...exec, rawInput: 'test audio' })
+      assert.equal(restored.kind, 'success', restored.text)
+      assert.deepEqual(authHeaders, ['Bearer local-test'])
+      console.log('PASS credentials rotation=env->file->401->env')
     }
   } finally {
     server.close()
